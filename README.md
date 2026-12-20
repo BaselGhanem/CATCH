@@ -5,7 +5,7 @@ Arabic RTL responsive **preview / demo**, not a production accounting or POS sys
 Serve the repository with a local HTTP server (e.g. `python -m http.server 8765`), or publish the static site through GitHub Pages / Firebase Hosting. On Settings choose sample data to test local mode. It starts empty by default; sample and cloud workspaces never merge.
 
 ## Included
-Product and SKU inventory, weighted-average purchasing cost, customers and suppliers, sales, collections, line-level partial sales returns, stock adjustments and movement ledger, repair intake/status, repair part issuance and invoice collection, repair warranties, expenses/cash movement, operating profit, audit demo, JSON backup, CSV report and print invoice.
+Product and SKU inventory with optional serial/IMEI tracking, serialized buying and selling, return selection, used-phone purchase, supplier payments and account statements, weighted-average purchasing cost, customers and suppliers, sales, collections, line-level partial sales returns, stock adjustments and movement ledger, repair intake/status, repair part issuance and invoice collection, repair warranties, expenses/cash movement, operating profit, audit demo, JSON backup, CSV report and print invoice.
 
 ## Firebase (catch-262b5)
 1. Enable the Google provider under Firebase Authentication. Add the hosting domain (for GitHub Pages: baselghanem.github.io) to Authentication > Settings > Authorized domains. Sign in once through Google to generate the designated owner UID.
