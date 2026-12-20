@@ -1,0 +1,22 @@
+name: POS pilot validation
+on:
+  push:
+    branches: [main]
+    paths: ['pos/**', 'tests/pos.test.mjs', '.github/workflows/pos-validation.yml']
+  pull_request:
+    paths: ['pos/**', 'tests/pos.test.mjs', '.github/workflows/pos-validation.yml']
+permissions:
+  contents: read
+jobs:
+  pos:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          node --check pos/ui.mjs
+          node --test tests/pos.test.mjs
+          node tests/logic.cjs
+          node tests/foundation.mjs
