@@ -271,6 +271,127 @@ service cloud.firestore {
     // membership verification, document sharing tokens and integration keys.
     // The catch-all below also denies any collection not explicitly listed.
 
+    // Operational Spark checkout, one SKU / at most one IMEI per receipt.
+    // All four writes prove membership in the same newly created receipt.
+    function sparkSale(b,id) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/salesReceipts/$(id);
+    }
+    function sparkSaleLink(b,id) {
+      let p = sparkSale(b,id);
+      let d = getAfter(p).data;
+      return d.format == 'spark-v1' && d.actor == request.auth.uid && d.at == request.time && !exists(p);
+    }
+    function sparkSaleMember(b,m) {
+      return m.active == true && (m.role == 'owner' ||
+        (m.role == 'cashier' && m.branchIds is list && b in m.branchIds &&
+         m.permissions is list && m.permissions.hasAll(['branch.read','inventory.read','sales.write','finance.write'])));
+    }
+    function sparkRealBranch(b) {
+      return b.matches('^[A-Za-z0-9_-]{1,40}$') && !b.matches('^pos-test-.*$');
+    }
+    function sparkCounterShape(n,p) {
+      return n.keys().hasOnly(['seq','lastId','at']) && n.seq is int &&
+        n.seq == p + 1 && n.seq <= 999999999 && n.at == request.time && refId(n.lastId);
+    }
+    function sparkCounterLink(b,n) {
+      return sparkSaleLink(b,n.lastId) && getAfter(sparkSale(b,n.lastId)).data.number == n.seq;
+    }
+    match /erp/catchmobile/branches/{branchId}/counters/pos {
+      allow get: if signed() && sparkRealBranch(branchId) && sparkSaleMember(branchId,me());
+      allow create: if signed() && sparkRealBranch(branchId)
+        && sparkCounterShape(request.resource.data,0) && sparkCounterLink(branchId,request.resource.data);
+      allow update: if signed() && sparkRealBranch(branchId)
+        && sparkCounterShape(request.resource.data,resource.data.seq) && sparkCounterLink(branchId,request.resource.data);
+      allow list, delete: if false;
+    }
+    match /erp/catchmobile/branches/{branchId}/settings/pos {
+      allow get: if signed() && sparkRealBranch(branchId) && sparkSaleMember(branchId,me());
+      allow list, create, update, delete: if false;
+    }
+    function sparkInventoryLink(b,sku,old,d) {
+      let sale = getAfter(sparkSale(b,d.lastSaleId)).data;
+      return sparkSaleLink(b,d.lastSaleId) && sale.sku == sku
+        && old.productId == sku && d.qty is int && d.qty >= 0 && d.qty == old.qty - sale.qty
+        && (sale.serial != null || old.costVersion == sale.costVersion);
+    }
+    match /erp/catchmobile/branches/{branchId}/inventory/{sku} {
+      allow update: if signed() && sparkRealBranch(branchId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qty','lastSaleId','updatedAt'])
+        && request.resource.data.updatedAt == request.time && refId(request.resource.data.lastSaleId)
+        && sparkInventoryLink(branchId,sku,resource.data,request.resource.data);
+    }
+    function sparkDeviceLink(b,serial,old,d) {
+      let sale = getAfter(sparkSale(b,d.saleId)).data;
+      return sparkSaleLink(b,d.saleId) && sale.serial == serial && sale.sku == old.productId
+        && sale.qty == 1 && old.costVersion == sale.costVersion;
+    }
+    match /erp/catchmobile/branches/{branchId}/devices/{serial} {
+      allow update: if signed() && sparkRealBranch(branchId)
+        && resource.data.status == 'متوفر' && request.resource.data.status == 'مباع'
+        && request.resource.data.updatedAt == request.time && refId(request.resource.data.saleId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','saleId','updatedAt'])
+        && sparkDeviceLink(branchId,serial,resource.data,request.resource.data);
+    }
+    match /erp/catchmobile/branches/{branchId}/costVersions/{version} {
+      allow get, list: if operationalScope(branchId) && cap('cost.read');
+      allow create, update, delete: if false;
+    }
+    function sparkMoney(x) { return x is int && x >= 0 && x <= 1000000000; }
+    function sparkPaid(d) {
+      return d.paid is map && d.paid.keys().hasOnly(['cash','card','cliq'])
+        && sparkMoney(d.paid.cash) && sparkMoney(d.paid.card) && sparkMoney(d.paid.cliq)
+        && d.total == d.paid.cash + d.paid.card + d.paid.cliq;
+    }
+    function sparkPrices(b,d,mode) {
+      let price = (mode == 'independent')
+        ? get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/priceLists/$(d.sku)).data
+        : get(/databases/$(database)/documents/erp/catchmobile/centralPrices/$(d.sku)).data;
+      let cost = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/costVersions/$(d.costVersion)).data;
+      let gross = d.qty * d.unitPrice;
+      return price.get('active',true) == true && price.get('productId',d.sku) == d.sku
+        && price.sellFils is int && d.unitPrice == price.sellFils
+        && cost.productId == d.sku && cost.get('serial',null) == d.serial
+        && sparkMoney(cost.costFils) && d.unitPrice >= cost.costFils
+        && price.taxBps is int && price.taxBps >= 0 && price.taxBps <= 10000
+        && d.tax == int((gross * price.taxBps + 5000) / 10000)
+        && d.total == gross + d.tax;
+    }
+    function sparkSerialAfter(b,id,d) {
+      let device = getAfter(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/devices/$(d.serial)).data;
+      return device.productId == d.sku && device.status == 'مباع'
+        && device.saleId == id && device.updatedAt == request.time;
+    }
+    function sparkSalePair(b,id,d) {
+      let product = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/catalog/$(d.sku)).data;
+      let stock = getAfter(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/inventory/$(d.sku)).data;
+      let ctr = getAfter(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/counters/pos).data;
+      return product.get('active',true) == true && product.trackSerial is bool
+        && ctr.seq == d.number && ctr.lastId == id && ctr.at == request.time
+        && stock.productId == d.sku && stock.lastSaleId == id && stock.updatedAt == request.time
+        && (product.trackSerial ? (d.qty == 1 && refId(d.serial) && sparkSerialAfter(b,id,d)) : d.serial == null);
+    }
+    function sparkSaleAllowed(b,id,d) {
+      let branch = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)).data;
+      let settings = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/settings/pos).data;
+      return branch.active == true && settings.enabled == true && sparkSaleMember(b,me())
+        && (branch.pricing in ['independent','central'])
+        && sparkPrices(b,d,branch.pricing) && sparkSalePair(b,id,d);
+    }
+    match /erp/catchmobile/branches/{branchId}/salesReceipts/{id} {
+      allow get: if signed() && sparkRealBranch(branchId)
+        && (resource == null || resource.data.actor == request.auth.uid) && sparkSaleMember(branchId,me());
+      allow create: if signed() && sparkRealBranch(branchId) && refId(id)
+        && request.resource.data.keys().hasOnly(['format','actor','at','sku','qty','serial','costVersion','number','unitPrice','tax','total','paid'])
+        && request.resource.data.format == 'spark-v1' && request.resource.data.actor == request.auth.uid
+        && request.resource.data.at == request.time && refId(request.resource.data.sku) && refId(request.resource.data.costVersion)
+        && request.resource.data.qty is int && request.resource.data.qty >= 1 && request.resource.data.qty <= 999
+        && request.resource.data.number is int && request.resource.data.number >= 1
+        && sparkMoney(request.resource.data.unitPrice) && sparkMoney(request.resource.data.tax)
+        && sparkMoney(request.resource.data.total) && request.resource.data.total > 0
+        && sparkPaid(request.resource.data) && sparkSaleAllowed(branchId,id,request.resource.data);
+      allow update, delete: if false;
+    }
+
     // Phase 2 test register only: never posts to operational catalog, stock, or invoices.
     function pilotBranch(b) {
       return b.matches('^pos-test-[a-z0-9-]{1,24}$') && operationalScope(b);
