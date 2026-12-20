@@ -199,6 +199,78 @@ service cloud.firestore {
       );
       allow write: if false;
     }
+    // Roadmap v1: stable, deny-by-default contract for server-produced records.
+    // Record changes for posted sales, inventory, ledger, and integrations are
+    // performed by the authorized transaction service, never by the browser.
+    function roadmapBranchRead(b) {
+      return operationalScope(b) && cap('branch.read');
+    }
+    function roadmapModuleRead(k) {
+      return
+        // 2.1–2.9 POS. Do not store costs, provider details or personal data here.
+        (k in ['salesReceipts','salesReceiptLines','branchSalesReports','approvedReturns','tradeInReceipts'] && cap('sales.read')) ||
+        (k in ['productLookup','serialAvailability','stockCounts','stockAlerts','stockTransfers'] && cap('inventory.read')) ||
+        (k in ['inventoryValuations','unitCostHistory'] && cap('inventory.read') && cap('cost.read')) ||
+        // 2.10–2.18. Publish no passwords, raw signatures, repair photos or cost data here.
+        (k in ['repairTimeline','repairQueue','repairQualityChecks'] && cap('repair.read')) ||
+        (k in ['repairCostReports'] && cap('repair.read') && cap('cost.read')) ||
+        // 2.28–2.36. Details containing cost are separate from operational records.
+        (k in ['purchaseOrderStatus','goodsReceiptStatus','supplierReturnStatus'] && cap('purchase.read')) ||
+        (k in ['supplierAccounts','purchaseCostReports'] && cap('purchase.read') && cap('cost.read') && cap('finance.read')) ||
+        (k in ['customerHistory','customerLoyalty','customerConsent','warrantyClaims','warrantyAlerts'] && cap('customer.read')) ||
+        // 3.1–3.10. Ledger, reconciliation and legally sensitive values are never client-writable.
+        (k in ['cashSessions','cashReconciliations','paymentVouchers','expenseVouchers','receivableAging','payableAging'] && cap('finance.read')) ||
+        (k in ['customerStatements','installmentSchedules'] && cap('finance.read') && cap('customer.read')) ||
+        (k in ['chartOfAccounts','journalEntries','journalLines','accountingPeriods','taxRegisters','financeStatements','budgets'] && cap('finance.read') && cap('cost.read')) ||
+        (k in ['payrollRuns','commissionStatements','payrollApprovals'] && owner()) ||
+        // 4. Separate every confidential metric from front-line aggregates.
+        (k in ['salesAnalytics','salesTargets'] && cap('sales.read')) ||
+        (k in ['inventoryAnalytics'] && cap('inventory.read')) ||
+        (k in ['repairAnalytics'] && cap('repair.read')) ||
+        (k in ['profitAnalytics'] && cap('profit.read') && cap('cost.read')) ||
+        // 5 and 6. No payment secrets, raw provider payloads or private backup content.
+        (k in ['integrationHealth','fiscalSubmissionStatus'] && owner()) ||
+        (k in ['operationsAudit','securityAudit','reconciliationAudit'] && cap('audit.read'));
+    }
+    match /erp/catchmobile/branches/{branchId}/{module}/{recordId} {
+      allow get, list: if roadmapBranchRead(branchId) && roadmapModuleRead(module);
+      allow create, update, delete: if false;
+    }
+    match /erp/catchmobile/{centralCollection}/{recordId} {
+      allow get, list: if owner() && centralCollection in ['crossBranchReports','migrationReports','backupReports','releaseRecords'];
+      allow create, update, delete: if false;
+    }
+
+    // 4.7–4.9. A member may manage only their own non-sensitive display preferences.
+    match /erp/catchmobile/preferences/{uid} {
+      allow get: if active() && request.auth.uid == uid;
+      allow create, update: if active() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['locale','theme','density','updatedAt'])
+        && request.resource.data.locale in ['ar','en']
+        && request.resource.data.theme in ['light','dark','system']
+        && request.resource.data.density in ['normal','compact']
+        && request.resource.data.updatedAt == request.time;
+      allow list, delete: if false;
+    }
+
+    // 5.1–5.3. Not enabled by these rules. The trusted service must verify the
+    // customer and write the activation document plus sanitized projections.
+    function roadmapPortalAccess(b,uid) {
+      return signed() && request.auth.uid == uid && activeBranch(b)
+        && get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/portalAccess/$(uid)).data.active == true;
+    }
+    match /erp/catchmobile/branches/{branchId}/portalUsers/{uid}/{section}/{entry} {
+      allow get, list: if section in ['repairStatus','invoiceSummaries','warrantyStatus','appointments','customerMessages']
+        && roadmapPortalAccess(branchId,uid);
+      allow create, update, delete: if false;
+    }
+
+    // Privileged-only paths deliberately receive no client grants here:
+    // command processing, private repair media, payments/webhooks, report
+    // snapshots containing raw data, AI retrieval/prompt logs, backup bytes,
+    // membership verification, document sharing tokens and integration keys.
+    // The catch-all below also denies any collection not explicitly listed.
+
     // Phase 2 test register only: never posts to operational catalog, stock, or invoices.
     function pilotBranch(b) {
       return b.matches('^pos-test-[a-z0-9-]{1,24}$') && operationalScope(b);
