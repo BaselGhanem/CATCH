@@ -88,3 +88,14 @@ body>.foundation-head~.foundation-wrap{padding-block-start:1.2rem}
 .catch-auth h1{font-size:clamp(1.45rem,4vw,2rem);line-height:1.25;margin:0 0 1.35rem;font-weight:800}
 .catch-auth button{width:100%;min-height:48px}.catch-auth p[role=alert]{color:#7c2140;background:#f8ecf0;border-radius:.6rem;padding:.6rem .7rem;margin-block:1rem 0;font-size:.85rem}
 #private-shell[hidden],#auth-gate[hidden]{display:none!important}
+
+.staff-portal{min-height:100vh;min-height:100svh;background:var(--bg);padding:clamp(14px,4vw,45px)}
+.staff-portal-frame{width:min(68rem,100%);margin:auto}
+.staff-portal-top{display:flex;justify-content:space-between;align-items:center;gap:.75rem;padding-block-end:1rem;border-block-end:1px solid var(--border)}
+.staff-brand{display:flex;align-items:center;gap:.6rem;color:var(--text);text-decoration:none;font:800 1.2rem/1 Arial,sans-serif;letter-spacing:.12em}
+.staff-brand>span{width:2.25rem;height:2.25rem;display:grid;place-items:center;background:var(--brand);color:white;border-radius:.55rem}
+.staff-intro{margin-block:1rem;padding:clamp(1rem,4vw,2.15rem);background:#42172a;border:1px solid #59213a;color:#fff;border-radius:1rem}
+.staff-intro .workspace-eyebrow{color:#f5abc3;margin:0 0 .4rem}.staff-intro h1{margin:0 0 .45rem;font-size:clamp(1.65rem,3.5vw,2.6rem)}.staff-intro p:last-child{margin:0;color:#f2dce6}
+.staff-portal .workspace-module-grid a{min-height:5.1rem;padding:.9rem 1rem}
+.staff-portal .workspace-module-grid small{font-size:.79rem;margin-block-start:.27rem}
+.staff-portal[hidden]{display:none!important}

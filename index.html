@@ -4,10 +4,10 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CatchMobile ERP</title>
 <link rel="stylesheet" href="style.css?v=studio1">
-<link rel="stylesheet" href="workspace.css?v=login1">
+<link rel="stylesheet" href="workspace.css?v=staff1">
 <link rel="stylesheet" href="invoice.css?v=2">
 <script defer src="app.js?v=login1"></script>
-<script type="module" src="firebase-client.js?v=login1"></script>
+<script type="module" src="firebase-client.js?v=staff1"></script>
 </head>
 <body>
 <main class="catch-auth" id="auth-gate" aria-labelledby="auth-title">
@@ -15,6 +15,12 @@
 <p class="workspace-eyebrow">CATCH WORKSPACE</p><h1 id="auth-title">تسجيل الدخول</h1>
 <button type="button" id="auth-login" class="primary" disabled>الدخول باستخدام Google</button>
 <p id="auth-problem" role="alert" hidden></p>
+</div></main>
+<main id="staff-home" class="staff-portal" hidden inert aria-labelledby="staff-title">
+<div class="staff-portal-frame">
+<div class="staff-portal-top"><a href="./" class="staff-brand"><span aria-hidden="true">C</span><strong>CATCH</strong></a><button class="secondary" id="staff-logout" type="button">خروج</button></div>
+<div class="staff-intro"><p class="workspace-eyebrow">CATCH / BRANCH WORKSPACE</p><h1 id="staff-title">مساحة العمل</h1><p id="staff-branch-note"></p></div>
+<nav id="staff-links" class="workspace-module-grid" aria-label="العمليات المتاحة للحساب"></nav>
 </div></main>
 <div class="shell" id="private-shell" hidden inert>
 <aside id="sidebar">

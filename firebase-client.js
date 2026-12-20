@@ -9,14 +9,38 @@ let generation=0,stopData=null,stopMember=null,waiting=false,lastError='';
 function message(text){problem.textContent=text;problem.hidden=!text;}
 function syncButton(){login.disabled=waiting;login.textContent=waiting?'جاري تسجيل الدخول…':'الدخول باستخدام Google';}
 function clearSubscriptions(){stopData?.();stopMember?.();stopData=null;stopMember=null;}
-function lock(){generation++;clearSubscriptions();window.catchERP.deactivate();}
+const staff=document.getElementById('staff-home'), staffLinks=document.getElementById('staff-links');
+function closeStaff(){staff.hidden=true;staff.inert=true;staffLinks.replaceChildren();}
+function lock(){generation++;clearSubscriptions();closeStaff();window.catchERP.deactivate();}
+function showStaff(profile,branches){
+ const grants=new Set(profile.permissions), tools=[
+  ['pos/branch.html','نقطة البيع','فتح المخزون والفواتير حسب صلاحيتك',['inventory.read','sales.write']],
+  ['pos/returns.html','المرتجعات','طلبات المرتجع ومراجعتها',['sales.read']],
+  ['repairs/live.html','الصيانة','استلام الجهاز ومتابعة طلب الصيانة',['repair.read']],
+  ['procurement/','المشتريات','مسودات وطلبات الموردين',['purchase.read']],
+  ['crm/','العملاء','ملفات العملاء والكفالات',['customer.read']],
+  ['payments/','الذمم والاقساط','طلبات الدفع والتحصيل',['finance.read','sales.write']],
+  ['branches.html','ادارة الفروع','المخزون والتحويلات والاعتمادات',['branch.read']]
+ ];
+ staffLinks.replaceChildren();
+ if(branches.length)for(const [href,title,detail,required] of tools){
+  if(!required.some(p=>grants.has(p)))continue;
+  const a=document.createElement('a'), b=document.createElement('strong'), c=document.createElement('small');
+  a.href=href;b.textContent=title;c.textContent=detail;a.append(b,c);staffLinks.append(a);
+ }
+ document.getElementById('staff-branch-note').textContent=branches.length
+  ? 'الفروع المصرح فيها: '+branches.map(x=>x.name===x.id?x.id:(x.name||x.id)+' ('+x.id+')').join('، ')
+  : 'ما في فرع تشغيل فعال مرتبط بهاد الحساب. راجع المالك لتعديل التعيين.';
+ document.getElementById('auth-gate').hidden=true;
+ staff.hidden=false;staff.inert=false;
+}
 function denied(text){
  lastError=text;lock();waiting=false;syncButton();message(text);
  if(auth.currentUser)signOut(auth).catch(()=>{});
 }
 async function connect(user){
  const tag=++generation;
- clearSubscriptions();window.catchERP.deactivate();waiting=true;syncButton();message('');
+ clearSubscriptions();closeStaff();window.catchERP.deactivate();waiting=true;syncButton();message('');
  const same=()=>tag===generation&&auth.currentUser?.uid===user.uid;
  const path=doc(firestore,'members',user.uid);
  try{
@@ -24,10 +48,23 @@ async function connect(user){
   const profile=member.data();
   if(profile?.active!==true){denied('هالحساب غير مصرح له بالدخول.');return;}
   if(profile.role!=='owner'){
-   if(Array.isArray(profile.permissions)&&profile.permissions.includes('branch.read')&&Array.isArray(profile.branchIds)&&profile.branchIds.length){
-    location.replace(new URL('branches.html',location.href));return;
+   if(!Array.isArray(profile.permissions)||!profile.permissions.includes('branch.read')){
+    denied('الحساب ما عنده صلاحية دخول للفروع.');return;
    }
-   denied('الحساب مش مربوط بفرع مصرح.');return;
+   const ids=[...new Set(Array.isArray(profile.branchIds)?profile.branchIds:[])].filter(b=>typeof b==='string'&&/^[A-Za-z0-9_-]{1,40}$/.test(b)&&!b.startsWith('pos-test-'));
+   const allowed=(await Promise.all(ids.map(async id=>{
+    const b=await getDocFromServer(doc(firestore,'erp','catchmobile','branches',id));
+    return b.exists()&&b.data().active===true?{...b.data(),id}:null;
+   }))).filter(Boolean);
+   if(!same())return;
+   waiting=false;syncButton();showStaff(profile,allowed);
+   const grantsKey=JSON.stringify([profile.role,profile.permissions,profile.branchIds]);
+   stopMember=onSnapshot(path,{includeMetadataChanges:true},snap=>{
+    if(!same()||snap.metadata.fromCache)return;
+    const m=snap.data();if(m?.active!==true){denied('صلاحية الدخول انتهت.');return;}
+    if(JSON.stringify([m.role,m.permissions,m.branchIds])!==grantsKey)connect(user);
+   },()=>{if(same())denied('تعذر التحقق من صلاحية الحساب.');});
+   return;
   }
   const initial=await getDocFromServer(ref);if(!same())return;
   const adapter={uid:user.uid,modify(fn){
@@ -63,6 +100,7 @@ async function loginFlow(){
 }
 window.catchCloud={login:loginFlow,async logout(){lock();waiting=true;syncButton();lastError='';message('');try{await signOut(auth);}catch{waiting=false;syncButton();message('تعذر تسجيل الخروج. جرب تحديث الصفحة.');}}};
 login.onclick=loginFlow;
+document.getElementById('staff-logout').onclick=()=>window.catchCloud.logout();
 onAuthStateChanged(auth,user=>{
  if(!user){lock();waiting=false;syncButton();message(lastError);return;}connect(user);
 },()=>denied('تعذر التحقق من تسجيل الدخول.'));

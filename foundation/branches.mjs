@@ -80,7 +80,7 @@ form.onsubmit=async e=>{e.preventDefault();const submit=form.querySelector('butt
 $('requests').onclick=async e=>{const btn=e.target.closest('[data-decision]');if(!btn)return;const reason=prompt('سبب القرار');if(!reason?.trim()||reason.trim().length>300)return;btn.disabled=true;try{await runTransaction(db,async tx=>{const ref=D('transfers',btn.dataset.id),snap=await tx.get(ref);if(snap.data()?.status!=='pending')throw Error('الطلب لم يعد معلقا.');tx.update(ref,{status:btn.dataset.decision,decidedBy:user.uid,decidedAt:serverTimestamp(),decisionReason:reason.trim()});});await safeLoad();notice('تم تحديث الطلب.');}catch(err){notice(err.message);btn.disabled=false;}};
 $('login').onclick=()=>signInWithPopup(auth,provider).catch(e=>notice(e.message));$('logout').onclick=()=>signOut(auth);
 function resetBranch(){
- ++seq;member=null;branches=[];inventory=[];repairs=[];$('work').hidden=true;$('compare-panel').hidden=true;$('compare-results').replaceChildren();
+ ++seq;member=null;branches=[];inventory=[];repairs=[];$('admin-link').hidden=true;$('work').hidden=true;$('compare-panel').hidden=true;$('compare-results').replaceChildren();
  for(const k of ['overview','detail','requests','approvals','branch'])$(k).replaceChildren();
 }
 onAuthStateChanged(auth,u=>{
@@ -94,12 +94,18 @@ onAuthStateChanged(auth,u=>{
   if(snap.data()?.active!==true){notice('الحساب غير مفعل.');return;}
   try{
    const profile=snap.data();
-   const allowed=profile.role==='owner'?await read(C('branches')):can(profile,'branch.read')?(await Promise.all((profile.branchIds||[]).map(async id=>{const s=await getDocFromServer(D('branches',id));return s.exists()?{...s.data(),id}:null;}))).filter(Boolean):[];
+   const allowed=profile.role==='owner'?await read(C('branches')):can(profile,'branch.read')?(await Promise.all([...new Set(Array.isArray(profile.branchIds)?profile.branchIds:[])].filter(id=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,40}$/.test(id)&&!id.startsWith('pos-test-')).map(async id=>{const s=await getDocFromServer(D('branches',id));return s.exists()?{...s.data(),id}:null;}))).filter(Boolean):[];
    if(turn!==authEpoch||generation!==seq)return;
-   member=profile;branches=allowed;$('compare-panel').hidden=profile.role!=='owner';
+   member=profile;
+   branches=[...new Map(allowed.filter(b=>typeof b.id==='string'&&!b.id.startsWith('pos-test-')).map(b=>[b.id,b])).values()];
+   $('admin-link').hidden=profile.role!=='owner';$('compare-panel').hidden=profile.role!=='owner'||!branches.some(b=>b.active);
    const active=branches.filter(b=>b.active&&can(profile,'branch.read',b.id));
-   $('overview').innerHTML=table(['الفرع','التسعير','الحالة'],branches.map(b=>[E(b.name||b.id),b.pricing==='independent'?'مستقل':'موحد',b.active?'فعال':'معطل']));
-   options(branch,active,b=>b.name||b.id);if(active.some(b=>b.id===previous))branch.value=previous;$('work').hidden=false;
+   $('overview').innerHTML=branches.length?'<h2>الفروع المتاحة</h2>'+table(['الفرع','الرمز','التسعير','الحالة'],branches.map(b=>[E(b.name||b.id),E(b.id),b.pricing==='independent'?'مستقل':'موحد',b.active?'فعال':'معطل'])):'';
+   $('overview').hidden=!branches.length;
+   $('branch-current').hidden=!active.length;
+   $('transfer-panel').hidden=!active.length;
+   aForm.closest('section').hidden=!active.length;
+   options(branch,active,b=>(b.name&&b.name!==b.id)?b.name+' ('+b.id+')':b.id);if(active.some(b=>b.id===previous))branch.value=previous;$('work').hidden=false;
    if(active.length)await safeLoad();else notice('لا توجد فروع فعالة لهذا الحساب.');
   }catch(e){if(turn===authEpoch&&generation===seq){resetBranch();notice(e.message);}}
  },e=>{if(turn===authEpoch){resetBranch();notice('تعذر التحقق من الصلاحيات: '+e.message);}});
