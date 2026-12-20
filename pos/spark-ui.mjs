@@ -8,6 +8,22 @@ provider.setCustomParameters({prompt:'select_account'});
 const $=id=>document.getElementById(id),el=(tag,text)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;return n;};
 const names={cable:'كيبل USB-C تجريبي',phone:'هاتف تجريبي'},methods=['cash','card','cliq'],labels=['نقد','بطاقة','كليك'];
 const money=x=>(x/1000).toFixed(3)+' د.ا';
+const receiptTime=new Intl.DateTimeFormat('ar-JO',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Amman'});
+const receiptPrint=el('style');
+receiptPrint.textContent=`@media print {
+ body.catch-print-receipt { background:#fff !important; color:#111 !important; }
+ body.catch-print-receipt main.app { display:block !important; max-width:none !important; width:auto !important; margin:0 !important; padding:0 !important; }
+ body.catch-print-receipt main.app > :not(#workspace),
+ body.catch-print-receipt #workspace > :not(#receipt),
+ body.catch-print-receipt #receipt .actions { display:none !important; }
+ body.catch-print-receipt #workspace { display:block !important; }
+ body.catch-print-receipt #receipt { display:block !important; border:0 !important; box-shadow:none !important; padding:0 !important; break-inside:avoid; }
+}`;
+document.head.append(receiptPrint);
+function printReceipt(){
+ document.body.classList.add('catch-print-receipt');
+ try{window.print();}finally{document.body.classList.remove('catch-print-receipt');}
+}
 let user=null,ctx=null,state=null,pending=null,confirmedMissing=false,canDiscard=false,busy=false;
 function status(text,error=false){$('status').textContent=text;$('status').dataset.error=error;}
 function parseAmount(raw){const s=raw.trim().replace(/[٠-٩]/g,x=>'٠١٢٣٤٥٦٧٨٩'.indexOf(x)).replace(/[۰-۹]/g,x=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(x)).replace('٫','.');if(!s)return 0;if(!/^\d{1,5}(?:\.\d{0,3})?$/.test(s))return NaN;const [w,f='']=s.split('.');return Number(w)*1000+Number(f.padEnd(3,'0'));}
@@ -50,17 +66,30 @@ async function refreshReport(){
  dl.append(line('اجمالي المعروض',money(sum.total)));methods.forEach((k,i)=>dl.append(line(labels[i],money(sum[k]))));
  for(const title of ['الفاتورة','الصنف','الكمية','الاجمالي',...labels])head.append(el('th',title));
  thead.append(head);
- for(const r of rows){const tr=el('tr');for(const v of [r.number,names[r.stockId]||r.stockId,r.qty,money(r.total),...methods.map(k=>money(r[k]))])tr.append(el('td',v));tbody.append(tr);}
+ for(const r of rows){
+  const tr=el('tr'),number=el('td'),open=el('button',String(r.number));
+  open.type='button';open.title='فتح الوصل';open.setAttribute('aria-label','فتح الوصل التجريبي رقم '+r.number);
+  open.onclick=()=>{if(ctx!==here)return;showReceipt(r,true);};
+  number.append(open);tr.append(number);
+  for(const v of [names[r.stockId]||r.stockId,r.qty,money(r.total),...methods.map(k=>money(r[k]))])tr.append(el('td',v));
+  tbody.append(tr);
+ }
  table.append(thead,tbody);wrap.append(table);area.replaceChildren(dl,wrap);
 }
 async function reload(){const here=ctx;const next=await here.api.read();if(ctx===here){state=next;render();await refreshReport();}}
-function showReceipt(s){
+function showReceipt(s,focus=false){
  const dl=el('dl'),title=el('h2','وصل تجريبي رقم '+s.number);
+ title.tabIndex=-1;
+ dl.append(line('الفرع',state?.branch?.name||ctx.branchId),line('رمز الفرع',ctx.branchId));
+ if(typeof s.at?.toDate==='function')dl.append(line('وقت التسجيل',receiptTime.format(s.at.toDate())));
  dl.append(line('الصنف',names[s.stockId]||s.stockId),line('الكمية',String(s.qty)));
  if(s.stockId==='phone')dl.append(line('الجهاز','DEMO-IMEI-01'));
  dl.append(line('سعر الوحدة',money(s.unitPrice)),line('الاجمالي',money(s.total)));
  methods.forEach((k,i)=>dl.append(line(labels[i],money(s[k]))));
- $('receipt').replaceChildren(title,dl);$('receipt').hidden=false;
+ const actions=el('div'),print=el('button','طباعة او حفظ PDF');actions.className='actions';
+ print.type='button';print.onclick=printReceipt;actions.append(print);
+ $('receipt').replaceChildren(title,el('p','CATCH | وصل تجريبي، ليس فاتورة ضريبية'),dl,actions);$('receipt').hidden=false;
+ if(focus){$('receipt').scrollIntoView({block:'nearest'});title.focus({preventScroll:true});}
 }
 function clearForm(){for(const k of methods)$(k).value='0';$('qty').value='1';}
 function finish(record){persist(null);clearForm();showReceipt(record);render();status('تم التحقق من الوصل: '+record.number);}
