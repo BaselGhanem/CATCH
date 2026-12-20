@@ -1,26 +1,25 @@
-# CATCH Firebase rules | Roadmap 1.0
+# CATCH | Single Firestore baseline for the roadmap
 
-Project: **catch-262b5**. Publish only the complete root `firestore.rules` in **Firestore Database → Rules**. Do not replace it with a fragment. Publishing rules does not migrate, delete, seed or restore any document. Existing login, approvals, imports, transfers and the restricted POS pilot are retained. No billing plan change is part of this release.
+**Project: catch-262b5. Plan: Firebase Spark. Site: GitHub Pages.**
+Publish the entire root `firestore.rules` as one release; it replaces all earlier copies. This does not enable real branches, migrate stock or activate a paid service. No runtime tests or live writes were performed for this revision.
 
-## What the rules cover
+## Contract by roadmap phase
 
-| Roadmap | Already implemented in rules or app | Stable reserved boundary |
+| Phase | Writes allowed to existing/authorized clients | Writes intentionally not allowed |
 | --- | --- | --- |
-| 1 Foundation | Existing membership/roles, branch scope, audit pairing, request decisions, owner staging | Private backup/recovery payloads and verification remain privileged. Rules do not schedule backups or enforce MFA by themselves. |
-| 2 Commercial | Restricted pilot sales, two-SKU checkout, receipts, return limits and stock reversal; existing operational read gates | Scoped read-only projections for sales, stock, IMEI availability, purchases, repair workflow, warranties, CRM and costs. No browser can post to the operational ledger. |
-| 3 Finance | Existing finance read grants remain intact | Restricted projections for vouchers, cash, receivables/payables, instalments, periods, journals, financial statements, payroll and tax records. No browser posting or editing. |
-| 4 Reporting/UI | Adds own-user preferences for language/theme/density; documented projection paths | Sales, inventory, repair and profit datasets are separated by capability. Offline drafts do not commit stock; posting must be acknowledged by the trusted transaction service. |
-| 5 Portal/integrations | Portal denied unless a trusted service created an active branch/UID access record | A customer can read only their verified branch/UID projections, not staff records. Provider credentials, raw webhooks and payment callbacks never get client grants. A QR code alone is not authentication. |
-| 6 Release | Default deny, scoped release/reconciliation/audit records and immutable existing records | The rules file is not a replacement for Firebase rule compilation, role acceptance, end-to-end reconciliation, backup restoration or owner approval. |
+| 1 Foundation | Existing roles/branches, paired audit, restore staging and branch transfers/approval requests | Deleting posted records, production restore, privileged credentials |
+| 2 POS, repairs, stock, purchasing, CRM | Existing pilot, narrow active-branch Spark checkout, held-cart metadata, repair intake, purchase drafts, customer contacts, classified approval requests | Browser writes to operational balance sheets, multi-item posting without proofs, unapproved refund, arbitrary IMEI changes, stock correction, warranty execution |
+| 3 Finance | Finance requests for tender, cash, expense, reconciliation, payroll and closing/approval with role-specific review | Posting arbitrary journal entries, updating balances/payroll or unlocking a closed period through general client permissions |
+| 4 Analytics and UI | Personal preferences and own branch notification acknowledgment | Client-authored analytics and profit/cost metrics |
+| 5 Portal and integrations | With an active individualized membership: appointment/message requests, quote responses and explicit communication preferences | Staff data access, private media, payment/provider secrets, outbound messages or raw integration logs |
+| 6 Release | Requests to review restore/release; owner-only reporting | Automatic activation, public backup downloads, or certification of untested rules |
 
-## Data contract for later development
+## Development rules to minimize repeat publication
 
-Use the exact allowed collection names in `roadmapModuleRead` beneath `erp/catchmobile/branches/{branchId}`. Keep each sensitive field out of any document readable at a lower privilege: a Firestore rules read grants access to the **entire** document. For example, do not put invoice cost or private customer/contact details on sales report documents; put margins into `profitAnalytics`, costs into the restricted cost collection, and customer information into the customer scope. Never persist card credentials, device passcodes or integration secrets in a client-readable document.
+- Route new screens using these exact collection paths. Rules are not filters: list requests about one actor must constrain the query accordingly. Restricted metrics and personal data need separate documents, not hidden UI columns.
+- `operationRequests` is an immutable request/decision boundary. Code must treat `approved` as authorization to consider an operation, **not** as proof of execution. The transaction must check exact amount, branch and reference, applicable approvals and replay protection before changing anything. Do not use a request as a generic authorization to update an unrelated document. The branch manager cannot approve their own requests; a separate reviewer is necessary. Use existing dual-branch rules for transfers. Operational accounting and refund transactions still require deliberately designed atomic rules while the app remains browser-only.
+- Cost versions for live Spark sales are immutable client-side; use a fresh authorized cost-version ID on each adjustment, never rewrite historical versions. See [the operational POS setup](pos/OPERATIONAL.md). Active branch POS remains one SKU per transaction for now. Test mode remains separate.
+- Customer portal needs verified access documents and sanitized projections set by a trusted process. Its underlying SMS/WhatsApp, online payments, mandatory tax/fiscal integrations, backups and AI do not activate from Firestore rules. Cloud Storage, if used later, needs its own rules.
+- This is the shared boundary for multiple stages, not a declaration that all modules are built. A changed security boundary or a new atomic client-side posting workflow can still require a deliberate rules update. Collect such changes into one reviewed release rather than publish per screen.
 
-The future trusted transaction service will authenticate the member, check current role, branch, per-operation grants and approvals, and validate fields on the server. It will perform an idempotent transaction for invoice numbering, stock or serial changes, returns, cash allocation, approvals, and balanced ledger entries, including the corresponding immutable event. Browser code cannot impersonate this service. Server SDKs bypass these rules; use a dedicated service identity, narrow production permissions, reduced payloads, and authorization in the service itself. No service, integrations, scheduled backups or paid Firebase services were activated. Keep Spark and the existing pilot until an authorized deployment path is selected. If the production design remains browser-only, critical future write flows need their own verified, narrowly scoped rules; this release does not grant those writes in advance.
-
-For the customer portal, publish only sanitized records in `erp/catchmobile/branches/{branchId}/portalUsers/{uid}/{section}/{entry}`; `portalAccess/{uid}` can only be written by the trusted service. The portal remains denied with no active access document; unavailability does not imply the customer has no records. Raw documents, private media, external messages and payment confirmation are not part of this Firestore release. Firebase Storage, Google Authentication configuration and integrations are separate controls.
-
-In future builds, use this contract rather than adding a rules exception for each screen. A new security boundary or a new client-write workflow can still require a deliberate rules change. No broad wildcard grants are allowed.
-
-Sources: CatchMobile_ERP_Implementation_Roadmap.pdf v1.0 (2026-12-20); [Firestore rules conditions](https://firebase.google.com/docs/firestore/security/rules-conditions); [secure query patterns](https://firebase.google.com/docs/firestore/security/rules-query).
+Roadmap reference: CatchMobile_ERP_Implementation_Roadmap.pdf, v1.0, dated 2026-12-20.

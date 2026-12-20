@@ -271,6 +271,189 @@ service cloud.firestore {
     // membership verification, document sharing tokens and integration keys.
     // The catch-all below also denies any collection not explicitly listed.
 
+    // Consolidated request/approval contract. Intake is not execution.
+    // Administrative / financial / stock outputs have no generic client grants.
+    function flowKind(k) {
+      return k in [
+        'sale_discount','sale_return','sale_void','sale_exchange','installment_plan','price_change',
+        'repair_assignment','repair_quote_review','repair_parts_issue','repair_quality_review','repair_delivery','warranty_claim_review',
+        'inventory_count','stock_adjustment','inventory_writeoff','tradein_assessment',
+        'purchase_order','purchase_receive','purchase_return','supplier_quote','supplier_payment',
+        'customer_credit','customer_loyalty_adjust',
+        'cash_open','cash_close','cash_transfer','expense_request','payment_voucher','account_reconcile',
+        'journal_adjustment','period_close','payroll_run','commission_run',
+        'payment_match_review','fiscal_submit_review','backup_restore_review','release_acceptance'
+      ];
+    }
+    function flowInBranch(b) {
+      return operationalScope(b) && cap('branch.read');
+    }
+    function flowOpenCap(k) {
+      return owner() ||
+        (k in ['sale_discount','sale_return','sale_exchange','installment_plan'] && cap('sales.write')) ||
+        (k == 'sale_void' && cap('sales.cancel.request')) ||
+        (k == 'price_change' && cap('prices.request')) ||
+        (k in ['repair_assignment','repair_quote_review','repair_parts_issue','repair_quality_review','repair_delivery','warranty_claim_review'] && cap('repair.write')) ||
+        (k in ['inventory_count','stock_adjustment','inventory_writeoff','tradein_assessment'] && cap('inventory.write')) ||
+        (k in ['purchase_order','purchase_receive','purchase_return','supplier_quote'] && cap('purchase.write')) ||
+        (k in ['supplier_payment','cash_open','cash_close','cash_transfer','expense_request','payment_voucher','account_reconcile',
+               'journal_adjustment','period_close','payment_match_review','fiscal_submit_review'] && cap('finance.write')) ||
+        (k in ['customer_credit','customer_loyalty_adjust'] && cap('customer.write')) ||
+        (k == 'release_acceptance' && cap('audit.read'));
+    }
+    function flowReviewer(k) {
+      return owner() || (branchManager() && (
+        (k in ['sale_discount','sale_return','sale_exchange','installment_plan'] && cap('sales.approve')) ||
+        (k == 'sale_void' && cap('sales.cancel.approve')) ||
+        (k == 'price_change' && cap('prices.approve')) ||
+        (k in ['repair_assignment','repair_quote_review','repair_parts_issue','repair_quality_review','repair_delivery','warranty_claim_review'] && cap('repair.write')) ||
+        (k in ['inventory_count','stock_adjustment','inventory_writeoff','tradein_assessment'] && cap('inventory.write')) ||
+        (k in ['purchase_order','purchase_receive','purchase_return','supplier_quote'] && cap('purchase.read') && cap('inventory.write') && cap('cost.read')) ||
+        (k in ['customer_credit','customer_loyalty_adjust'] && cap('customer.write') && cap('finance.read')) ||
+        (k in ['cash_open','cash_close','expense_request'] && cap('finance.read'))
+      ));
+    }
+    function flowVisibility(k) {
+      return owner() ||
+        (!(k in ['price_change','tradein_assessment','purchase_order','purchase_receive','purchase_return','supplier_quote','supplier_payment'])
+         || cap('cost.read')) &&
+        (!(k in ['supplier_payment','customer_credit','cash_open','cash_close','cash_transfer','expense_request','payment_voucher',
+                'account_reconcile','journal_adjustment','period_close','payment_match_review','fiscal_submit_review'])
+         || cap('finance.read') || (cap('finance.write') && request.auth.uid == resource.data.actor)) &&
+        !(k in ['payroll_run','commission_run','backup_restore_review']);
+    }
+    match /erp/catchmobile/branches/{branchId}/operationRequests/{id} {
+      allow get, list: if flowInBranch(branchId) && flowVisibility(resource.data.kind)
+        && (resource.data.actor == request.auth.uid || flowReviewer(resource.data.kind));
+      allow create: if flowInBranch(branchId) && refId(id)
+        && request.resource.data.keys().hasOnly(['kind','reference','reason','actor','at','status','decidedBy','decidedAt','decisionReason'])
+        && flowKind(request.resource.data.kind) && flowOpenCap(request.resource.data.kind)
+        && (!(request.resource.data.kind in ['price_change','tradein_assessment','purchase_order','purchase_receive','purchase_return','supplier_quote','supplier_payment']) || cap('cost.read'))
+        && opened(request.resource.data) && refId(request.resource.data.reference);
+      allow update: if flowInBranch(branchId)
+        && flowKind(resource.data.kind) && flowVisibility(resource.data.kind)
+        && decided(resource.data,request.resource.data,['approved','rejected','cancelled'])
+        && ((request.resource.data.status == 'cancelled' && request.auth.uid == resource.data.actor)
+          || (request.resource.data.status in ['approved','rejected'] && request.auth.uid != resource.data.actor
+            && flowReviewer(resource.data.kind)));
+      allow delete: if false;
+    }
+
+    // Personal unsent cart drafts: do not reserve stock, allocate numbers, or
+    // enter the sales ledger. Detailed draft payload stays local to the browser.
+    function cartDraft(d) {
+      return d.keys().hasOnly(['ownerUid','label','state','updatedAt'])
+        && d.ownerUid == request.auth.uid && d.label is string && d.label.size() <= 80
+        && d.state in ['held','released','cancelled'] && d.updatedAt == request.time;
+    }
+    match /erp/catchmobile/branches/{branchId}/posDrafts/{id} {
+      allow get, list: if flowInBranch(branchId) && cap('sales.write') && resource.data.ownerUid == request.auth.uid;
+      allow create: if flowInBranch(branchId) && cap('sales.write') && refId(id)
+        && cartDraft(request.resource.data) && request.resource.data.state == 'held';
+      allow update: if flowInBranch(branchId) && cap('sales.write') && resource.data.ownerUid == request.auth.uid
+        && resource.data.state == 'held' && cartDraft(request.resource.data);
+      allow delete: if false;
+    }
+
+    // Customer master is separate from history, credit and financial balances.
+    // Opt-in is separate; staff do not mint customer consent from this record.
+    function crmContact(d) {
+      return d.keys().hasOnly(['displayName','mobile','archived','createdBy','createdAt','updatedBy','updatedAt'])
+        && d.displayName is string && d.displayName.size() > 0 && d.displayName.size() <= 120
+        && d.mobile is string && d.mobile.size() >= 7 && d.mobile.size() <= 24
+        && d.mobile.matches('^[0-9+() -]+$') && d.archived is bool
+        && d.updatedBy == request.auth.uid && d.updatedAt == request.time;
+    }
+    match /erp/catchmobile/branches/{branchId}/crmContacts/{id} {
+      allow get, list: if flowInBranch(branchId) && cap('customer.read');
+      allow create: if flowInBranch(branchId) && cap('customer.write') && refId(id)
+        && crmContact(request.resource.data) && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt == request.time && request.resource.data.archived == false;
+      allow update: if flowInBranch(branchId) && cap('customer.write')
+        && crmContact(request.resource.data) && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['displayName','mobile','archived','updatedBy','updatedAt'])
+        && (request.resource.data.archived == resource.data.archived || owner());
+      allow delete: if false;
+    }
+
+    // Staff may acknowledge only their own projected notifications; cannot delete
+    // or rewrite content. There is no client grant to create a notification.
+    match /erp/catchmobile/staffNotices/{uid}/branches/{branchId}/entries/{id} {
+      allow get, list: if flowInBranch(branchId) && request.auth.uid == uid;
+      allow update: if flowInBranch(branchId) && request.auth.uid == uid
+        && resource.data.get('seenAt',null) == null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seenAt'])
+        && request.resource.data.seenAt == request.time;
+      allow create, delete: if false;
+    }
+
+    // Procurement drafts cannot post stock or costs; submitting freezes the draft.
+    function purchaseDraftShape(d) {
+      return d.keys().hasOnly(['supplierId','currency','note','actor','createdAt','updatedAt','state'])
+        && refId(d.supplierId) && d.currency == 'JOD'
+        && d.note is string && d.note.size() <= 300
+        && d.updatedAt == request.time;
+    }
+    match /erp/catchmobile/branches/{branchId}/purchaseDrafts/{id} {
+      allow get, list: if flowInBranch(branchId) && cap('purchase.read') && cap('cost.read');
+      allow create: if flowInBranch(branchId) && cap('purchase.write') && cap('cost.read') && refId(id)
+        && purchaseDraftShape(request.resource.data) && request.resource.data.actor == request.auth.uid
+        && request.resource.data.createdAt == request.time && request.resource.data.state == 'draft';
+      allow update: if flowInBranch(branchId) && cap('purchase.write') && cap('cost.read')
+        && request.auth.uid == resource.data.actor && resource.data.state == 'draft'
+        && purchaseDraftShape(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['supplierId','note','updatedAt','state'])
+        && request.resource.data.state in ['draft','submitted','cancelled'];
+      allow delete: if false;
+    }
+
+    // Intake only. Technical notes, photos and cost should not be stored in a
+    // customer-readable projection. Fulfilment and status transitions are separate.
+    match /erp/catchmobile/branches/{branchId}/repairIntakes/{id} {
+      allow get, list: if flowInBranch(branchId) && cap('repair.read');
+      allow create: if flowInBranch(branchId) && cap('repair.write') && refId(id)
+        && request.resource.data.keys().hasOnly(['customerRef','model','issue','state','actor','at'])
+        && refId(request.resource.data.customerRef)
+        && request.resource.data.model is string && request.resource.data.model.size() > 0 && request.resource.data.model.size() <= 100
+        && note(request.resource.data.issue) && request.resource.data.state == 'received'
+        && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time;
+      allow update, delete: if false;
+    }
+
+    // Active portal users may submit their own requests only. They never update
+    // internal repair or payment states, nor grant anyone portal membership.
+    function portalIntent(d) {
+      return d.keys().hasOnly(['kind','reference','comment','at']) && d.at == request.time
+        && d.kind in ['appointment','feedback','message']
+        && d.reference is string && d.reference.size() <= 128
+        && d.comment is string && d.comment.size() > 0 && d.comment.size() <= 300;
+    }
+    match /erp/catchmobile/branches/{branchId}/portalUsers/{uid}/inbox/{id} {
+      allow create: if roadmapPortalAccess(branchId,uid) && refId(id) && portalIntent(request.resource.data);
+      allow get, list: if roadmapPortalAccess(branchId,uid);
+      allow update, delete: if false;
+    }
+    function portalQuote(b,uid,id) {
+      let quote = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/portalUsers/$(uid)/repairStatus/$(id)).data;
+      return quote.kind == 'repair_quote' && quote.status == 'pending' && quote.expiresAt > request.time;
+    }
+    match /erp/catchmobile/branches/{branchId}/portalUsers/{uid}/quoteResponses/{id} {
+      allow create: if roadmapPortalAccess(branchId,uid) && refId(id)
+        && request.resource.data.keys().hasOnly(['decision','at'])
+        && request.resource.data.decision in ['accept','decline']
+        && request.resource.data.at == request.time && portalQuote(branchId,uid,id);
+      allow get, list: if roadmapPortalAccess(branchId,uid);
+      allow update, delete: if false;
+    }
+    match /erp/catchmobile/branches/{branchId}/portalUsers/{uid}/communication/consent {
+      allow get: if roadmapPortalAccess(branchId,uid);
+      allow create, update: if roadmapPortalAccess(branchId,uid)
+        && request.resource.data.keys().hasOnly(['whatsapp','email','updatedAt'])
+        && request.resource.data.whatsapp is bool && request.resource.data.email is bool
+        && request.resource.data.updatedAt == request.time;
+      allow list, delete: if false;
+    }
+
     // Operational Spark checkout, one SKU / at most one IMEI per receipt.
     // All four writes prove membership in the same newly created receipt.
     function sparkSale(b,id) {
