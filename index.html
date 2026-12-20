@@ -4,10 +4,11 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CatchMobile ERP</title>
 <link rel="stylesheet" href="style.css?v=studio1">
-<link rel="stylesheet" href="workspace.css?v=staff1">
+<link rel="stylesheet" href="workspace.css?v=unified1">
 <link rel="stylesheet" href="invoice.css?v=2">
-<script defer src="app.js?v=login1"></script>
-<script type="module" src="firebase-client.js?v=staff1"></script>
+<script defer src="unified-shell.js?v=1"></script>
+<script defer src="app.js?v=unified1"></script>
+<script type="module" src="firebase-client.js?v=unified1"></script>
 </head>
 <body>
 <main class="catch-auth" id="auth-gate" aria-labelledby="auth-title">
@@ -16,43 +17,27 @@
 <button type="button" id="auth-login" class="primary" disabled>الدخول باستخدام Google</button>
 <p id="auth-problem" role="alert" hidden></p>
 </div></main>
-<main id="staff-home" class="staff-portal" hidden inert aria-labelledby="staff-title">
-<div class="staff-portal-frame">
-<div class="staff-portal-top"><a href="./" class="staff-brand"><span aria-hidden="true">C</span><strong>CATCH</strong></a><button class="secondary" id="staff-logout" type="button">خروج</button></div>
-<div class="staff-intro"><p class="workspace-eyebrow">CATCH / BRANCH WORKSPACE</p><h1 id="staff-title">مساحة العمل</h1><p id="staff-branch-note"></p></div>
-<nav id="staff-links" class="workspace-module-grid" aria-label="العمليات المتاحة للحساب"></nav>
-</div></main>
+<div id="staff-home" class="shell unified-staff" hidden inert>
+<aside class="unified-rail"><a href="./" class="brand"><span class="mark" aria-hidden="true">C</span><div><strong>CATCH</strong><small>مساحة العمل</small></div></a><nav id="staff-links" aria-label="العمليات المتاحة"></nav></aside>
+<main class="unified-main">
+<header class="workspace-top"><div class="workspace-crumb"><small>CATCH</small><strong id="staff-title">مساحة العمل</strong></div><button class="secondary" id="staff-logout" type="button">خروج</button></header>
+<section class="content" id="staff-content" aria-labelledby="staff-title"><p id="staff-branch-note" hidden></p><div id="staff-panel"></div></section>
+</main>
+</div>
 <div class="shell" id="private-shell" hidden inert>
 <aside id="sidebar">
 <div class="brand"><span class="mark" aria-hidden="true">C</span><div><strong>CATCH</strong><small>RETAIL WORKSPACE</small></div></div>
 <nav id="nav" aria-label="القائمة"></nav>
-<div class="sidefoot"><span class="online"></span> هذا المتصفح فقط</div>
+<div class="sidefoot"><span class="online"></span></div>
 </aside>
 <main>
 <header class="workspace-top"><div class="header-left"><button class="icon-btn" id="menu" aria-label="فتح القائمة" aria-controls="sidebar" aria-expanded="false">☰</button><div class="workspace-crumb"><small>CATCH WORKSPACE</small><div id="breadcrumb"></div></div></div>
-<div class="tools"><button class="workspace-modules" type="button" id="open-modules" aria-haspopup="dialog">عمليات الفروع <span aria-hidden="true">↗</span></button><button class="icon-btn" id="search" aria-label="بحث شامل">⌕</button><button class="icon-btn" id="theme" aria-label="تغيير المظهر">◐</button></div></header>
+<div class="tools"><button class="icon-btn" id="search" aria-label="بحث شامل">⌕</button><button class="icon-btn" id="theme" aria-label="تغيير المظهر">◐</button></div></header>
 <button type="button" id="nav-scrim" class="nav-scrim" aria-label="اغلاق القائمة" hidden></button>
 <section class="content" id="content" aria-live="polite"></section>
 </main>
 </div>
 <dialog id="dialog" inert><form id="form"><div class="dialog-head"><h2 id="dialog-title"></h2><button class="icon-btn" type="button" id="close-dialog" aria-label="اغلاق">×</button></div><div id="dialog-body"></div><div class="dialog-footer" id="dialog-footer"><button type="button" class="secondary" id="cancel">الغاء</button><button class="primary" type="submit" id="submit">حفظ</button></div></form></dialog>
-<dialog id="workspace-modules-dialog" inert aria-labelledby="workspace-modules-title">
-<div class="dialog-head"><div><div class="workspace-eyebrow">CATCH / BRANCH TOOLS</div><h2 id="workspace-modules-title">عمليات الفروع</h2></div><button type="button" class="icon-btn" id="close-modules" aria-label="اغلاق">×</button></div>
-<div class="workspace-module-body">
-<p>اختر العملية اللي بدك تكملها على فرعك.</p>
-<div class="workspace-module-grid">
-<a href="pos/branch.html"><strong>نقطة بيع الفرع</strong><small>سجل الفاتورة من مخزون الفرع</small></a>
-<a href="pos/returns.html"><strong>مرتجعات الفرع</strong><small>طلب، اعتماد، وترحيل المرتجع</small></a>
-<a href="pos/opening.html"><strong>افتتاح المخزون</strong><small>عرف الصنف والرصيد الافتتاحي</small></a>
-<a href="repairs/live.html"><strong>الصيانة</strong><small>استلام الجهاز ومتابعة الطلب</small></a>
-<a href="procurement/"><strong>المشتريات</strong><small>طلبات الشراء واستلام الاصناف</small></a>
-<a href="procurement/trade-in.html"><strong>شراء جهاز مستعمل</strong><small>تقييم الجهاز وادخاله بعد الاعتماد</small></a>
-<a href="procurement/exchange.html"><strong>استبدال جهاز</strong><small>سجل الجهازين وفرق السعر</small></a>
-<a href="warranties/"><strong>كفالات الاجهزة</strong><small>اصدار الكفالة ومتابعة المطالبة</small></a>
-<a href="crm/"><strong>العملاء</strong><small>ملف العميل وتاريخه وكفالاته</small></a>
-<a href="payments/"><strong>الاقساط والذمم</strong><small>طلب الخطة ومتابعة الدفعات</small></a>
-<a href="branches.html"><strong>ادارة الفروع</strong><small>الفرع والصلاحيات والطلبات</small></a>
-</div></div></dialog>
 <div id="toast" role="status"></div>
 </body>
 </html>

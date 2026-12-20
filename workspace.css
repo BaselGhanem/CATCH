@@ -99,3 +99,11 @@ body>.foundation-head~.foundation-wrap{padding-block-start:1.2rem}
 .staff-portal .workspace-module-grid a{min-height:5.1rem;padding:.9rem 1rem}
 .staff-portal .workspace-module-grid small{font-size:.79rem;margin-block-start:.27rem}
 .staff-portal[hidden]{display:none!important}
+
+.unified-staff .unified-rail{display:flex;flex-direction:column;padding:20px 13px;background:var(--sidebar);border-inline-end:1px solid #fff1;color:#f3dce5}
+.unified-staff .unified-rail>.brand{display:flex;justify-content:flex-start;text-decoration:none;padding:0 0 1rem;border-block-end:1px solid #fff2}
+.unified-rail nav{display:grid;gap:.35rem;padding-block:1rem}
+.unified-rail nav a{display:block;min-height:42px;padding:.5rem .7rem;border:1px solid transparent;border-radius:.55rem;text-decoration:none;color:#ecd2dd;font-weight:800}
+.unified-rail nav a:hover,.unified-rail nav a[aria-current=page]{background:#5b233a;border-color:#a65972;color:#fff}
+.unified-module-frame{width:100%;min-height:440px;border:0;background:transparent;display:block}
+@media(max-width:720px){.unified-staff .unified-rail{position:static;transform:none;width:auto;height:auto;max-height:none;overflow:visible;padding:10px 12px}.unified-staff .unified-rail>.brand{padding:0 0 .5rem}.unified-rail nav{display:flex;gap:.35rem;overflow:auto;padding:.4rem 0}.unified-rail nav a{white-space:nowrap}}

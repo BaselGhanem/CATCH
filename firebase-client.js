@@ -9,30 +9,12 @@ let generation=0,stopData=null,stopMember=null,waiting=false,lastError='';
 function message(text){problem.textContent=text;problem.hidden=!text;}
 function syncButton(){login.disabled=waiting;login.textContent=waiting?'جاري تسجيل الدخول…':'الدخول باستخدام Google';}
 function clearSubscriptions(){stopData?.();stopMember?.();stopData=null;stopMember=null;}
-const staff=document.getElementById('staff-home'), staffLinks=document.getElementById('staff-links');
-function closeStaff(){staff.hidden=true;staff.inert=true;staffLinks.replaceChildren();}
+const staff=document.getElementById('staff-home');
+function closeStaff(){staff.hidden=true;staff.inert=true;window.catchUnified.clear();}
 function lock(){generation++;clearSubscriptions();closeStaff();window.catchERP.deactivate();}
-function showStaff(profile,branches){
- const grants=new Set(profile.permissions), tools=[
-  ['pos/branch.html','نقطة البيع','فتح المخزون والفواتير حسب صلاحيتك',['inventory.read','sales.write']],
-  ['pos/returns.html','المرتجعات','طلبات المرتجع ومراجعتها',['sales.read']],
-  ['repairs/live.html','الصيانة','استلام الجهاز ومتابعة طلب الصيانة',['repair.read']],
-  ['procurement/','المشتريات','مسودات وطلبات الموردين',['purchase.read']],
-  ['crm/','العملاء','ملفات العملاء والكفالات',['customer.read']],
-  ['payments/','الذمم والاقساط','طلبات الدفع والتحصيل',['finance.read','sales.write']],
-  ['branches.html','ادارة الفروع','المخزون والتحويلات والاعتمادات',['branch.read']]
- ];
- staffLinks.replaceChildren();
- if(branches.length)for(const [href,title,detail,required] of tools){
-  if(!required.some(p=>grants.has(p)))continue;
-  const a=document.createElement('a'), b=document.createElement('strong'), c=document.createElement('small');
-  a.href=href;b.textContent=title;c.textContent=detail;a.append(b,c);staffLinks.append(a);
- }
- document.getElementById('staff-branch-note').textContent=branches.length
-  ? 'الفروع المصرح فيها: '+branches.map(x=>x.name===x.id?x.id:(x.name||x.id)+' ('+x.id+')').join('، ')
-  : 'ما في فرع تشغيل فعال مرتبط بهاد الحساب. راجع المالك لتعديل التعيين.';
- document.getElementById('auth-gate').hidden=true;
- staff.hidden=false;staff.inert=false;
+function showStaff(profile){
+ document.getElementById('auth-gate').hidden=true;staff.hidden=false;staff.inert=false;
+ window.catchUnified.staff(profile);
 }
 function denied(text){
  lastError=text;lock();waiting=false;syncButton();message(text);
@@ -51,13 +33,8 @@ async function connect(user){
    if(!Array.isArray(profile.permissions)||!profile.permissions.includes('branch.read')){
     denied('الحساب ما عنده صلاحية دخول للفروع.');return;
    }
-   const ids=[...new Set(Array.isArray(profile.branchIds)?profile.branchIds:[])].filter(b=>typeof b==='string'&&/^[A-Za-z0-9_-]{1,40}$/.test(b)&&!b.startsWith('pos-test-'));
-   const allowed=(await Promise.all(ids.map(async id=>{
-    const b=await getDocFromServer(doc(firestore,'erp','catchmobile','branches',id));
-    return b.exists()&&b.data().active===true?{...b.data(),id}:null;
-   }))).filter(Boolean);
    if(!same())return;
-   waiting=false;syncButton();showStaff(profile,allowed);
+   waiting=false;syncButton();showStaff(profile);
    const grantsKey=JSON.stringify([profile.role,profile.permissions,profile.branchIds]);
    stopMember=onSnapshot(path,{includeMetadataChanges:true},snap=>{
     if(!same()||snap.metadata.fromCache)return;

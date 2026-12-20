@@ -1,0 +1,5 @@
+body.catch-embedded{margin:0;background:transparent;min-height:0}
+body.catch-embedded :is(.app,.foundation-wrap,.branch-app){width:100%;max-width:none;margin:0;padding:0}
+body.catch-embedded :is(.app,.foundation-head,.branch-app)>header a[href="../"],body.catch-embedded .foundation-brand,body.catch-embedded a[href="index.html"],body.catch-embedded a[href="../index.html"],body.catch-embedded .branch-nav>a[href="./"]{display:none}
+body.catch-embedded .app>header,body.catch-embedded .foundation-head,body.catch-embedded .branch-top{position:static;border-radius:.8rem;margin-block-start:0}
+body.catch-embedded .foundation-wrap{padding:0}
