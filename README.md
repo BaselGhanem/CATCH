@@ -22,3 +22,7 @@ The single-document Firebase workspace is a bounded, transactional proof of conc
 
 ## Phase 1 contributor release
 See [foundation/PHASE1.md](foundation/PHASE1.md) for implementation, constraints, test commands, migration verification and deployment gate. The foundation page is foundation.html. Do not change the live data source until full V2 transactions and acceptance tests pass.
+
+## Navigation
+
+The old local/sandbox POS and repairs URLs now redirect to the branch POS or the live repair intake. Their old views are not available from navigation. No stored records, branches, or local browser data were migrated, reset, or deleted. Existing dashboard inventory and branch inventory remain separate.

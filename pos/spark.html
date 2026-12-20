@@ -1,18 +1,5 @@
 <!doctype html>
-<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CATCH | تجربة بيع سحابية</title><link rel="stylesheet" href="./ui.css"><link rel="stylesheet" href="./spark.css"></head>
-<body><main class="app">
-<header><div><p class="kicker">CATCH / SPARK POS</p><h1>تجربة بيع سحابية</h1><p>بيانات وهمية فقط، في فرع يبدأ بـ pos-test-. لا تدخل اي بيانات عميل.</p></div><div class="header-actions"><a href="./">نقطة البيع المحلية</a><a href="../">الرئيسية</a><a href="../foundation.html">ادارة الفروع</a></div></header>
-<p id="status" role="status" aria-live="polite">جاري التحقق من الدخول...</p>
-<section class="spark-connect"><button id="login" type="button" hidden>الدخول عبر Google</button><button id="logout" type="button" hidden>خروج</button>
-<form id="branch-form" hidden><label>رمز الفرع التجريبي<input id="branch" value="pos-test-demo" required pattern="pos-test-[a-z0-9\-]{1,24}" maxlength="33" autocomplete="off" dir="ltr"></label><button type="submit">فتح الفرع</button></form>
-<p>لا يتم انشاء الفرع تلقائيا. عند الحاجة انشئ فرعا اختباريا فعالا من ادارة الفروع ثم ارجع الى هنا.</p></section>
-<div id="workspace" class="grid" hidden>
-<section><h2>سجل الفرع والمخزون</h2><p id="branch-status"></p><div id="stock"></div><div class="actions"><button id="seed" type="button">تجهيز بيانات الاختبار الناقصة</button><button id="reload" type="button">تحديث المخزون</button></div><p class="muted">التجهيز لا يعيد المخزون المباع ولا يعيد الترقيم. اذا رفض Firebase العملية، تحقق من نشر قواعد Pilot في المشروع.</p></section>
-<section><h2>فاتورة اختبار</h2><p class="muted">اختر كميات السلة. الدفع كامل، ويمكن تقسيمه بين النقد والبطاقة وكليك. السلة بصنفين تحتاج قواعد Firebase المحدثة.</p>
-<form id="sale" hidden><div class="fields"><label>كيبل USB-C <input type="number" id="cable-qty" min="0" max="12" step="1" value="0" required></label><label>هاتف <input type="number" id="phone-qty" min="0" max="1" step="1" value="0" required></label></div><p id="imei" hidden>معرف الجهاز الوهمي: DEMO-IMEI-01</p>
-<div class="spark-pay"><label>نقد (د.ا)<input id="cash" type="text" inputmode="decimal" value="0" dir="ltr"></label><label>بطاقة (د.ا)<input id="card" type="text" inputmode="decimal" value="0" dir="ltr"></label><label>كليك (د.ا)<input id="cliq" type="text" inputmode="decimal" value="0" dir="ltr"></label></div>
-<dl id="totals"></dl><button type="submit" class="primary" id="post">اعتماد الفاتورة التجريبية</button></form>
-<div id="pending" hidden><h3>معاملة بانتظار التحقق</h3><p id="pending-number" dir="ltr"></p><p>تحقق من الوصل قبل تكرار العملية. اي اعادة ترسل نفس المعرف والمبالغ.</p><div class="actions"><button id="check" type="button">تحقق من الوصل</button><button id="retry" type="button" disabled>اعد ارسال نفس المعاملة</button><button id="discard" type="button" hidden>تعديل الفاتورة المرفوضة</button></div></div></section>
-<section id="receipt" class="spark-receipt" hidden></section><section class="spark-receipt"><h2>تقرير مبيعات الفرع التجريبي</h2><p>اخر 25 فاتورة مؤكدة. المجاميع تخص الصفوف المعروضة فقط.</p><button id="refresh-report" type="button">تحديث التقرير</button><div id="report"></div></section> 
-<section class="spark-receipt" id="return-pane"><h2>مرتجعات الفرع التجريبي</h2><p>اخر 25 مرتجعا. لا تعدل الفاتورة الاصلية.</p><div id="returns-report"></div></section></div>
-</main><script type="module" src="./spark-ui.mjs"></script></body></html>
+<html lang="ar" dir="rtl">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="0; url=./branch.html"><title>CATCH | نقطة بيع الفرع</title></head>
+<body><main><p>انتقلت الصفحة الى <a href="./branch.html">نقطة بيع الفرع</a>.</p></main></body>
+</html>
