@@ -1,0 +1,29 @@
+name: Phase 1 validation
+on:
+  pull_request:
+  push:
+    branches: [phase-1-foundation]
+permissions:
+  contents: read
+jobs:
+  validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Local logic tests
+        run: |
+          node tests/logic.cjs
+          node tests/foundation.mjs
+          node --check foundation/admin.mjs
+      - name: Install rules test dependencies
+        run: npm install --prefix tests --no-audit --no-fund
+      - name: Isolated Firebase emulator tests
+        run: npx --yes firebase-tools@14.17.0 emulators:exec --only firestore --project demo-catchmobile "node --test tests/firestore-rules.test.mjs"
