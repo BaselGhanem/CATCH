@@ -1,24 +1,133 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function owner() {
-      return request.auth != null
-        && exists(/databases/$(database)/documents/members/$(request.auth.uid))
-        && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.active == true
-        && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role == 'owner';
+    function signed() { return request.auth != null; }
+    function me() { return get(/databases/$(database)/documents/members/$(request.auth.uid)).data; }
+    function active() { return signed() && exists(/databases/$(database)/documents/members/$(request.auth.uid)) && me().active == true; }
+    function owner() { return active() && me().role == 'owner'; }
+    function cap(c) { return owner() || (active() && me().permissions is list && c in me().permissions); }
+    function scope(b) { return owner() || (active() && me().branchIds is list && b in me().branchIds); }
+    function operationalScope(b) { return scope(b) && exists(/databases/$(database)/documents/erp/catchmobile/branches/$(b)) && get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)).data.active == true; }
+    function manager() { return active() && me().role == 'branch_manager' && cap('staff.manage'); }
+    function roles(role, grants) {
+      return
+          (role == 'branch_manager' && grants.hasOnly(['branch.read', 'staff.manage', 'sales.read', 'sales.write', 'sales.approve', 'inventory.read', 'inventory.write', 'transfer.request', 'repair.read', 'repair.write', 'purchase.read', 'finance.read', 'cost.read', 'profit.read', 'audit.read', 'customer.read', 'customer.write'])) ||
+          (role == 'cashier' && grants.hasOnly(['branch.read', 'sales.read', 'sales.write', 'inventory.read', 'finance.write', 'customer.read', 'customer.write'])) ||
+          (role == 'sales_rep' && grants.hasOnly(['branch.read', 'sales.read', 'sales.write', 'inventory.read', 'customer.read', 'customer.write'])) ||
+          (role == 'technician' && grants.hasOnly(['branch.read', 'repair.read', 'repair.write', 'inventory.read', 'customer.read'])) ||
+          (role == 'warehouse_keeper' && grants.hasOnly(['branch.read', 'inventory.read', 'inventory.write', 'transfer.request'])) ||
+          (role == 'accountant' && grants.hasOnly(['branch.read', 'sales.read', 'purchase.read', 'finance.read', 'finance.write', 'cost.read', 'profit.read', 'audit.read'])) ||
+          (role == 'purchasing_officer' && grants.hasOnly(['branch.read', 'purchase.read', 'purchase.write', 'inventory.read', 'cost.read'])) ||
+          (role == 'auditor' && grants.hasOnly(['branch.read', 'sales.read', 'repair.read', 'inventory.read', 'purchase.read', 'finance.read', 'cost.read', 'profit.read', 'audit.read']))
+      ;
+    }
+    function memberShape(d) {
+      return d.keys().hasOnly(['name','role','active','branchIds','permissions','lastAudit'])
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 100
+        && d.active is bool && d.branchIds is list && d.branchIds.size() > 0 && d.branchIds.size() <= 20
+        && d.branchIds.toSet().size() == d.branchIds.size()
+        && d.permissions is list && d.permissions.toSet().size() == d.permissions.size()
+        && roles(d.role,d.permissions) && d.lastAudit is string;
+    }
+    function branchShape(d) {
+      return d.keys().hasOnly(['name','address','active','pricing','lastAudit'])
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 100
+        && d.address is string && d.address.size() <= 250
+        && d.active is bool && d.pricing in ['central','independent'] && d.lastAudit is string;
+    }
+    function managed(d) {
+      return manager() && d.role != 'owner' && d.role != 'branch_manager'
+        && d.branchIds is list && d.branchIds.hasOnly(me().branchIds)
+        && d.permissions is list && d.permissions.hasOnly(me().permissions);
+    }
+    function auditPath(id) { return /databases/$(database)/documents/erp/catchmobile/audit/$(id); }
+    function paired(kind,id,before,after) {
+      let ap = auditPath(after.lastAudit);
+      let a = getAfter(ap).data;
+      return !exists(ap) && a.actor == request.auth.uid && a.kind == kind
+        && a.target == id && a.before == before && a.after == after && a.at == request.time;
+    }
+    function auditedTarget(a,id,path) {
+      return existsAfter(path) && getAfter(path).data.lastAudit == id
+        && a.after == getAfter(path).data
+        && (exists(path) ? a.before == get(path).data : a.before == null)
+        && (!exists(path) || get(path).data != getAfter(path).data);
     }
     match /members/{uid} {
-      allow get: if request.auth != null && request.auth.uid == uid;
-      allow list, create, update, delete: if false;
+      allow get: if signed() && (request.auth.uid == uid || owner() || (manager() && (!exists(/databases/$(database)/documents/members/$(uid)) || (resource.data.branchIds is list && resource.data.branchIds.hasOnly(me().branchIds)))));
+      allow list: if owner();
+      allow create: if active() && uid != request.auth.uid && memberShape(request.resource.data)
+        && (owner() || managed(request.resource.data))
+        && paired('member',uid,null,request.resource.data);
+      allow update: if active() && uid != request.auth.uid && resource.data.role != 'owner'
+        && memberShape(request.resource.data)
+        && (owner() || (managed(resource.data) && managed(request.resource.data)))
+        && paired('member',uid,resource.data,request.resource.data);
+      allow delete: if false;
     }
+    // Keep the original owner-only prototype intact until a separate cutover is accepted.
     match /demoWorkspaces/catchmobile {
       allow get: if owner();
       allow create, update: if owner()
-        && request.resource.data.keys().hasOnly(['state', 'updatedBy'])
+        && request.resource.data.keys().hasOnly(['state','updatedBy'])
         && request.resource.data.updatedBy == request.auth.uid
-        && request.resource.data.state is map
-        && request.resource.data.state.version == 1;
+        && request.resource.data.state is map && request.resource.data.state.version == 1;
       allow list, delete: if false;
+    }
+    match /erp/catchmobile/branches/{id} {
+      allow get: if scope(id) && cap('branch.read');
+      allow list: if owner();
+      allow create: if owner() && branchShape(request.resource.data) && paired('branch',id,null,request.resource.data);
+      allow update: if owner() && branchShape(request.resource.data) && paired('branch',id,resource.data,request.resource.data);
+      allow delete: if false;
+    }
+    match /erp/catchmobile/audit/{id} {
+      allow read: if owner();
+      allow create: if active()
+        && request.resource.data.keys().hasOnly(['actor','kind','target','before','after','at'])
+        && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time
+        && request.resource.data.target is string
+        && ((request.resource.data.kind == 'member' && (owner() || manager())
+           && auditedTarget(request.resource.data,id,/databases/$(database)/documents/members/$(request.resource.data.target)))
+          || (request.resource.data.kind == 'branch' && owner()
+           && auditedTarget(request.resource.data,id,/databases/$(database)/documents/erp/catchmobile/branches/$(request.resource.data.target))));
+      allow update, delete: if false;
+    }
+    // Immutable owner-only staging area: no business traffic is routed here yet.
+    match /erp/catchmobile/imports/{runId} {
+      allow get, list: if owner();
+      allow create: if owner() && request.resource.data.keys().hasOnly(['actor','status','sourceHash','counts','sourceCounts','totals','createdAt'])
+        && request.resource.data.actor == request.auth.uid && request.resource.data.status == 'uploading'
+        && request.resource.data.sourceHash is string && request.resource.data.createdAt == request.time;
+      allow update: if owner() && resource.data.status == 'uploading'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','verifiedAt','resultHash'])
+        && request.resource.data.status in ['verified','failed']
+        && request.resource.data.verifiedAt == request.time
+        && request.resource.data.resultHash is string;
+      allow delete: if false;
+      match /{kind}/{recordId} {
+        allow read: if owner();
+        allow create: if owner()
+          && kind in ['catalog','inventory','devices','costs','customers','suppliers','sales','saleCosts','purchases','repairs','repairCosts','returns','expenses','payments','movements','legacyAudit','warranties','settings','counters']
+          && get(/databases/$(database)/documents/erp/catchmobile/imports/$(runId)).data.status == 'uploading'
+          && request.resource.data.branchId is string;
+        allow update, delete: if false;
+      }
+    }
+    // Live v2 branch data is deny-write until validated transactional workflows are built.
+    match /erp/catchmobile/branches/{branchId}/{kind}/{recordId} {
+      allow read: if operationalScope(branchId) && (
+        (kind in ['catalog','inventory','devices','movements'] && cap('inventory.read')) ||
+        (kind in ['costs','saleCosts','repairCosts'] && cap('cost.read')) ||
+        (kind == 'sales' && cap('sales.read')) ||
+        (kind == 'repairs' && cap('repair.read')) ||
+        (kind in ['customers','warranties'] && cap('customer.read')) ||
+        (kind in ['suppliers','purchases'] && cap('purchase.read') && cap('cost.read')) ||
+        (kind in ['expenses','payments'] && cap('finance.read')) ||
+        (kind == 'returns' && cap('finance.read') && cap('cost.read')) ||
+        (kind == 'audit' && cap('audit.read'))
+      );
+      allow write: if false;
     }
     match /{document=**} { allow read, write: if false; }
   }
