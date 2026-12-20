@@ -7,6 +7,24 @@ const app=initializeApp({apiKey:'AIzaSyAkLxyX9UOCk7AwwMdGiZ8ITiR_rKrFfmA',authDo
 const provider=new GoogleAuthProvider();provider.setCustomParameters({prompt:'select_account'});
 const base=['erp','catchmobile'],C=(...args)=>collection(db,...base,...args),D=(...args)=>doc(db,...base,...args);
 const $=id=>document.getElementById(id),fmt=x=>typeof x==='number'?x.toLocaleString('ar-JO',{maximumFractionDigits:3}):'—';
+const panelIds={stock:'branch-current',transfer:'transfer-panel',approval:'approval-panel',overview:'overview-panel'};
+const tabs=[...document.querySelectorAll('[role="tab"][data-tab]')];
+let activeTab='stock';
+function chooseTab(key,focus=false){
+ if(!panelIds[key])return;activeTab=key;
+ for(const b of tabs){
+  const on=b.dataset.tab===key;b.setAttribute('aria-selected',String(on));b.tabIndex=on?0:-1;
+  $(panelIds[b.dataset.tab]).hidden=!on;if(on&&focus)b.focus();
+ }
+}
+tabs.forEach((b,i)=>{
+ b.onclick=()=>chooseTab(b.dataset.tab);
+ b.onkeydown=e=>{
+  const n=e.key==='Home'?0:e.key==='End'?tabs.length-1:e.key==='ArrowLeft'?(i+1)%tabs.length:e.key==='ArrowRight'?(i+tabs.length-1)%tabs.length:-1;
+  if(n>=0){e.preventDefault();chooseTab(tabs[n].dataset.tab,true);}
+ };
+});
+const empty=(text)=>'<p class="branch-panel-empty">'+E(text)+'</p>';
 const when=x=>x?.toDate?.().toLocaleString('ar-JO')||'—';
 const E=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const table=(heads,rows)=>'<div class="scroll"><table><thead><tr>'+heads.map(x=>'<th>'+E(x)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
@@ -42,22 +60,24 @@ async function load(){
  const mine=(kind,cap)=>can(profile,cap,b)?read(C('branches',b,kind)):Promise.resolve(null);
  const match=branches.find(x=>x.id===b);
  const listed=can(profile,'inventory.read',b)?read(match?.pricing==='independent'?C('branches',b,'priceLists'):C('centralPrices')):Promise.resolve([]);
- const [inv,rep,cash,prices,incoming,outgoing]=await Promise.all([mine('inventory','inventory.read'),mine('repairs','repair.read'),mine('cashBalances','finance.read'),listed,...['to','from'].map(k=>can(profile,'transfer.request',b)||can(profile,'transfer.approve',b)?read(query(C('transfers'),where(k,'==',b),limit(75))):[])]);
+ const [inv,catalog,rep,cash,prices,incoming,outgoing]=await Promise.all([mine('inventory','inventory.read'),mine('catalog','inventory.read'),mine('repairs','repair.read'),mine('cashBalances','finance.read'),listed,...['to','from'].map(k=>can(profile,'transfer.request',b)||can(profile,'transfer.approve',b)?read(query(C('transfers'),where(k,'==',b),limit(75))):[])]);
  if(seq!==ticket)return;
  inventory=inv||[];repairs=rep||[];
- const pricesByProduct=new Map(prices.map(p=>[p.productId||p.id,p.sell??p.price]));
- let detail='<p>التسعير: '+(match?.pricing==='independent'?'مستقل':'موحد')+'</p>';
- if(inv)detail+='<h3>المخزون</h3>'+(inv.length?table(['الصنف','المتاح','سعر البيع'],inv.map(r=>[E(r.name||r.productId||r.id),fmt(r.qty),fmt(pricesByProduct.get(r.productId||r.id))])):'<p>لا توجد سجلات مخزون معتمدة لهذا الفرع.</p>');
- if(cash){detail+='<h3>حركات الصندوق</h3>'+(cash.length?table(['الصندوق','الرصيد'],cash.map(x=>[E(x.name||x.id),fmt(x.balance)])):'<p>لا توجد حركات مالية معتمدة لهذا الفرع.</p>');}
- if(rep)detail+='<h3>الصيانة</h3>'+(rep.length?table(['المرجع','الحالة'],rep.map(r=>[E(r.id),E(r.status)])):'<p>لا توجد طلبات صيانة معتمدة لهذا الفرع.</p>');
- $('detail').innerHTML=detail;
+ const productsById=new Map((catalog||[]).map(p=>[p.productId||p.id,p]));
+ const pricesByProduct=new Map(prices.map(p=>[p.productId||p.id,Number.isSafeInteger(p.sellFils)?p.sellFils/1000:p.sell??p.price]));
+ $('branch-pricing').textContent=match?.pricing==='independent'?'تسعير مستقل':'تسعير موحد';
+ let detail='';
+ if(inv)detail+='<h3>المخزون</h3>'+(inv.length?table(['الصنف','SKU','المتاح','سعر البيع'],inv.map(r=>{const key=r.productId||r.id,p=productsById.get(key);return [E(p?.name||r.name||key),E(p?.sku||key),fmt(r.qty),fmt(pricesByProduct.get(key))];})):empty('لا يوجد مخزون مسجل لهذا الفرع.'));
+ if(cash){detail+='<h3>حركات الصندوق</h3>'+(cash.length?table(['الصندوق','الرصيد'],cash.map(x=>[E(x.name||x.id),fmt(x.balance)])):empty('لا توجد حركات مالية لهذا الفرع.'));}
+ if(rep)detail+='<h3>الصيانة</h3>'+(rep.length?table(['المرجع','الحالة'],rep.map(r=>[E(r.id),E(r.status)])):empty('لا توجد طلبات صيانة لهذا الفرع.'));
+ $('detail').innerHTML=detail||empty('لا توجد بيانات متاحة ضمن صلاحية الحساب.');
  options($('destinations'),branches.filter(x=>x.id!==b&&x.active),x=>x.name||x.id);f.to.value='';const kinds=[...(inv?[{id:'stock',name:'مخزون'}]:[]),...(rep?[{id:'repair',name:'صيانة'}]:[])];options(f.kind,kinds,x=>x.name);chooseItem();
  form.hidden=!can(profile,'transfer.request',b)||!kinds.length;
  const rows=[...incoming,...outgoing].sort((a,z)=>(z.at?.seconds||0)-(a.at?.seconds||0));
  const reviewer=r=>owner()||(profile.role==='branch_manager'&&can(profile,'transfer.approve',r.from)&&can(profile,'transfer.approve',r.to));
  const approve=r=>r.status==='pending'&&r.actor!==user.uid&&reviewer(r);
  const cancel=r=>r.status==='pending'&&(reviewer(r)||(r.actor===user.uid&&can(profile,'transfer.request',r.from)));
- $('requests').innerHTML=rows.length?table(['من','الى','النوع','المرجع','الكمية','الحالة','تاريخ الطلب','القرار','اجراء'],rows.map(r=>[E(branchName(r.from)),E(branchName(r.to)),r.kind==='stock'?'مخزون':'صيانة',E(r.itemId),fmt(r.quantity),E(({pending:'بانتظار',approved:'اعتمد الطلب - لم ينقل الرصيد',cancelled:'ملغى'})[r.status]||r.status),E(when(r.at)),E(r.decidedAt?when(r.decidedAt)+' · '+r.decisionReason:'—'),[approve(r)?'<button type="button" data-decision="approved" data-id="'+E(r.id)+'">اعتماد</button>':'',cancel(r)?'<button type="button" data-decision="cancelled" data-id="'+E(r.id)+'">الغاء</button>':''].join(' ')])):'لا توجد طلبات مسجلة.';
+ $('requests').innerHTML=rows.length?table(['من','الى','النوع','المرجع','الكمية','الحالة','تاريخ الطلب','القرار','اجراء'],rows.map(r=>[E(branchName(r.from)),E(branchName(r.to)),r.kind==='stock'?'مخزون':'صيانة',E(r.itemId),fmt(r.quantity),E(({pending:'بانتظار',approved:'اعتمد الطلب - لم ينقل الرصيد',cancelled:'ملغى'})[r.status]||r.status),E(when(r.at)),E(r.decidedAt?when(r.decidedAt)+' · '+r.decisionReason:'—'),[approve(r)?'<button type="button" data-decision="approved" data-id="'+E(r.id)+'">اعتماد</button>':'',cancel(r)?'<button type="button" data-decision="cancelled" data-id="'+E(r.id)+'">الغاء</button>':''].join(' ')])):empty('لا توجد طلبات تحويل مسجلة.');
  await loadApprovals(b,profile,ticket);
 }
 async function safeLoad(){try{await load();notice('');}catch(e){$('detail').textContent='تعذر تحميل بيانات الفرع.';notice(e.message);}}
@@ -90,7 +110,7 @@ onAuthStateChanged(auth,u=>{
  watch=onSnapshot(doc(db,'members',u.uid),{includeMetadataChanges:true},async snap=>{
   if(turn!==authEpoch)return;
   if(snap.metadata.fromCache){resetBranch();notice('بانتظار التحقق من الحساب من Firebase.');return;}
-  const previous=branch.value;resetBranch();const generation=seq;
+  const previous=branch.value,previousTab=activeTab;resetBranch();const generation=seq;
   if(snap.data()?.active!==true){notice('الحساب غير مفعل.');return;}
   try{
    const profile=snap.data();
@@ -102,11 +122,13 @@ onAuthStateChanged(auth,u=>{
    const active=branches.filter(b=>b.active&&can(profile,'branch.read',b.id));
    $('overview').innerHTML=branches.length?'<h2>الفروع المتاحة</h2>'+table(['الفرع','الرمز','التسعير','الحالة'],branches.map(b=>[E(b.name||b.id),E(b.id),b.pricing==='independent'?'مستقل':'موحد',b.active?'فعال':'معطل'])):'';
    $('overview').hidden=!branches.length;
-   $('branch-current').hidden=!active.length;
-   $('transfer-panel').hidden=!active.length;
-   aForm.closest('section').hidden=!active.length;
-   options(branch,active,b=>(b.name&&b.name!==b.id)?b.name+' ('+b.id+')':b.id);if(active.some(b=>b.id===previous))branch.value=previous;$('work').hidden=false;
-   if(active.length)await safeLoad();else notice('لا توجد فروع فعالة لهذا الحساب.');
+   $('branch-picker').hidden=!active.length;
+   $('branch-console').hidden=!active.length;
+   $('empty-state').hidden=!!active.length;
+   options(branch,active,b=>(b.name&&b.name!==b.id)?b.name+' ('+b.id+')':b.id);
+   if(active.some(b=>b.id===previous))branch.value=previous;
+   $('work').hidden=false;notice('');
+   if(active.length){chooseTab(previousTab);await safeLoad();}
   }catch(e){if(turn===authEpoch&&generation===seq){resetBranch();notice(e.message);}}
  },e=>{if(turn===authEpoch){resetBranch();notice('تعذر التحقق من الصلاحيات: '+e.message);}});
 });
