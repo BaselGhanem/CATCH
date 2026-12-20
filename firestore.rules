@@ -479,7 +479,7 @@ service cloud.firestore {
     function sparkCounterLink(b,n) {
       let p = sparkSale(b,n.lastId);
       let d = getAfter(p).data;
-      return d.format in ['spark-v1','spark-v2','spark-credit-v1'] && d.actor == request.auth.uid && d.at == request.time
+      return d.format in ['spark-v1','spark-v2','spark-credit-v1','spark-exchange-v1'] && d.actor == request.auth.uid && d.at == request.time
         && d.number == n.seq && !exists(p);
     }
     match /erp/catchmobile/branches/{branchId}/counters/pos {
@@ -1278,9 +1278,14 @@ service cloud.firestore {
         && d.battery is int && d.battery >= 0 && d.battery <= 100 && note(d.condition)
         && sparkMoney(d.valueFils) && d.valueFils > 0 && d.actor == request.auth.uid && d.at == request.time;
     }
+    function tiKnownCustomerAndSku(b,d) {
+      let p = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/catalog/$(d.sku)).data;
+      let customer = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/crmContacts/$(d.customerId)).data;
+      return customer.archived == false && p.trackSerial == true && p.category == 'موبايل مستعمل' && p.get('active',true) == true;
+    }
     match /erp/catchmobile/branches/{branchId}/tradeInIntents/{id} {
       allow get, list: if signed() && tiCan(branchId);
-      allow create: if signed() && tiCan(branchId) && refId(id) && tiShape(request.resource.data);
+      allow create: if signed() && tiCan(branchId) && refId(id) && tiShape(request.resource.data) && tiKnownCustomerAndSku(branchId,request.resource.data);
       allow update, delete: if false;
     }
     function tiApproved(b,id,d) {
@@ -1629,6 +1634,161 @@ service cloud.firestore {
         && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time
         && prPostMatches(branchId,id,request.resource.data);
       allow update, delete: if false;
+    }
+
+    // Exchange offer reserves a trade-in IMEI without moving stock. Settlement
+    // then atomically posts both inventory legs; no customer cash payout.
+    function exDoc(b,id) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/exchangeOffers/$(id);
+    }
+    function exDevice(b,id) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/devices/$(id);
+    }
+    function exInventory(b,id) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/inventory/$(id);
+    }
+    function exCost(b,id) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/costVersions/$(id);
+    }
+    function exLock(id) {
+      return /databases/$(database)/documents/erp/catchmobile/imeiRegistry/$(id);
+    }
+    function exPricePath(b,sku,mode) {
+      return mode == 'independent'
+        ? /databases/$(database)/documents/erp/catchmobile/branches/$(b)/priceLists/$(sku)
+        : /databases/$(database)/documents/erp/catchmobile/centralPrices/$(sku);
+    }
+    function exOfferShape(d) {
+      return d.keys().hasOnly(['inSku','inImei','outSku','outImei','outCostVersion','price','tax','credit','pricing','actor','at'])
+        && refId(d.inSku) && refId(d.outSku) && d.inSku != d.outSku
+        && tiImei(d.inImei) && refId(d.outImei) && d.inImei != d.outImei && refId(d.outCostVersion)
+        && sparkMoney(d.price) && d.price > 0 && sparkMoney(d.tax) && sparkMoney(d.credit)
+        && d.credit > 0 && d.credit <= d.price
+        && d.pricing in ['central','independent']
+        && d.at == request.time && d.actor == request.auth.uid;
+    }
+    function exCheckPrice(b,d) {
+      let p = get(exPricePath(b,d.outSku,d.pricing)).data;
+      return p.get('active',true) == true && p.get('productId',d.outSku) == d.outSku
+        && p.sellFils == d.price && p.taxBps is int && p.taxBps >= 0 && p.taxBps <= 10000
+        && d.tax == int((d.price * p.taxBps + 5000) / 10000);
+    }
+    function exReservationPaired(b,id,d) {
+      let device = getAfter(exDevice(b,d.inImei)).data;
+      let cost = getAfter(exCost(b,id)).data;
+      let lock = getAfter(exLock(d.inImei)).data;
+      return device.exchangeId == id && device.openedAt == request.time && device.productId == d.inSku
+        && cost.openedAt == request.time && cost.serial == d.inImei && cost.productId == d.inSku
+        && lock.receiptId == id && lock.branchId == b && lock.at == request.time;
+    }
+    function exOfferValid(b,id,d) {
+      let i = get(tiIntent(b,id)).data;
+      let replacement = get(exDevice(b,d.outImei)).data;
+      let cost = get(exCost(b,d.outCostVersion)).data;
+      return i.actor == d.actor && i.sku == d.inSku && i.imei == d.inImei && i.valueFils == d.credit
+        && tiApproved(b,id,i) && replacement.productId == d.outSku && replacement.status == 'متوفر'
+        && replacement.costVersion == d.outCostVersion && cost.productId == d.outSku && cost.serial == d.outImei
+        && sparkMoney(cost.costFils) && d.price >= cost.costFils && exCheckPrice(b,d) && exReservationPaired(b,id,d);
+    }
+    function exOwnerCan(b) {
+      let p = me();
+      let branch = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)).data;
+      return sparkRealBranch(b) && branch.active == true && p.active == true && p.role == 'owner';
+    }
+    match /erp/catchmobile/branches/{branchId}/exchangeOffers/{id} {
+      allow read: if signed() && tiCan(branchId);
+      allow create: if signed() && exOwnerCan(branchId) && refId(id) && exOfferShape(request.resource.data)
+        && exOfferValid(branchId,id,request.resource.data);
+      allow update, delete: if false;
+    }
+    function exFreshOffer(b,id,o) {
+      return o.actor == request.auth.uid && o.at == request.time && !exists(exDoc(b,id));
+    }
+    function exReserveLock(b,id,imei) {
+      let o = getAfter(exDoc(b,id)).data;
+      return exFreshOffer(b,id,o) && o.inImei == imei;
+    }
+    match /erp/catchmobile/imeiRegistry/{imei} {
+      allow create: if signed() && tiImei(imei) && request.resource.data.keys().hasOnly(['branchId','receiptId','at'])
+        && sparkRealBranch(request.resource.data.branchId) && refId(request.resource.data.receiptId)
+        && request.resource.data.at == request.time && exReserveLock(request.resource.data.branchId,request.resource.data.receiptId,imei);
+    }
+    function exReserveDevice(b,imei,id,d) {
+      let o = getAfter(exDoc(b,id)).data;
+      return exFreshOffer(b,id,o) && o.inImei == imei
+        && d == {'productId':o.inSku,'status':'بانتظار الاستبدال','exchangeId':id,'costVersion':id,'openedAt':request.time};
+    }
+    match /erp/catchmobile/branches/{branchId}/devices/{imei} {
+      allow create: if signed() && sparkRealBranch(branchId) && tiImei(imei)
+        && refId(request.resource.data.exchangeId) && exReserveDevice(branchId,imei,request.resource.data.exchangeId,request.resource.data);
+    }
+    function exReserveCost(b,id,d) {
+      let o = getAfter(exDoc(b,id)).data;
+      return exFreshOffer(b,id,o)
+        && d == {'productId':o.inSku,'serial':o.inImei,'costFils':o.credit,'openedAt':request.time};
+    }
+    match /erp/catchmobile/branches/{branchId}/costVersions/{id} {
+      allow create: if signed() && sparkRealBranch(branchId) && refId(id) && exReserveCost(branchId,id,request.resource.data);
+    }
+    function exFreshSale(b,id,d) {
+      return d.format == 'spark-exchange-v1' && d.actor == request.auth.uid && d.at == request.time && !exists(sparkSale(b,id));
+    }
+    function exStockLink(b,id,sku,old,n) {
+      let d = getAfter(sparkSale(b,id)).data;
+      return exFreshSale(b,id,d) && old.productId == sku && n.qty is int && n.qty >= 0
+        && ((d.inSku == sku && n.qty == old.qty + 1) || (d.sku == sku && n.qty == old.qty - 1));
+    }
+    match /erp/catchmobile/branches/{branchId}/inventory/{sku} {
+      allow update: if signed() && sparkRealBranch(branchId) && refId(request.resource.data.lastExchangeId)
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qty','lastExchangeId','updatedAt'])
+        && exStockLink(branchId,request.resource.data.lastExchangeId,sku,resource.data,request.resource.data);
+    }
+    function exDeviceLink(b,id,imei,old,n) {
+      let d = getAfter(sparkSale(b,id)).data;
+      return exFreshSale(b,id,d) && (
+        (d.inImei == imei && old.productId == d.inSku && old.status == 'بانتظار الاستبدال'
+          && old.exchangeId == id && n.status == 'متوفر' && n.get('saleId',null) == old.get('saleId',null))
+        || (d.serial == imei && old.productId == d.sku && old.status == 'متوفر'
+          && old.costVersion == d.costVersion && n.status == 'مباع' && n.saleId == id));
+    }
+    match /erp/catchmobile/branches/{branchId}/devices/{imei} {
+      allow update: if signed() && sparkRealBranch(branchId) && refId(request.resource.data.lastExchangeId)
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','saleId','lastExchangeId','updatedAt'])
+        && exDeviceLink(branchId,request.resource.data.lastExchangeId,imei,resource.data,request.resource.data);
+    }
+    function exStockAfter(b,id,sku) {
+      let d = getAfter(exInventory(b,sku)).data;
+      return d.productId == sku && d.lastExchangeId == id && d.updatedAt == request.time;
+    }
+    function exDeviceAfter(b,id,imei,state) {
+      let d = getAfter(exDevice(b,imei)).data;
+      return d.lastExchangeId == id && d.updatedAt == request.time && d.status == state;
+    }
+    function exSaleShape(d,o) {
+      return d.keys().hasOnly(['format','actor','at','pricing','number','sku','qty','serial','costVersion','unitPrice','tax','total','paid','inSku','inImei','tradeCredit'])
+        && d.format == 'spark-exchange-v1' && d.actor == o.actor && d.actor == request.auth.uid && d.at == request.time
+        && d.pricing == o.pricing && d.number is int && d.number >= 1 && d.qty is int && d.qty == 1
+        && d.inSku == o.inSku && d.inImei == o.inImei && d.sku == o.outSku && d.serial == o.outImei && d.costVersion == o.outCostVersion
+        && d.unitPrice == o.price && d.tax == o.tax && d.total == o.price + o.tax && d.tradeCredit == o.credit
+        && d.paid.keys().hasOnly(['cash','card','cliq']) && sparkMoney(d.paid.cash) && sparkMoney(d.paid.card) && sparkMoney(d.paid.cliq)
+        && d.total - d.tradeCredit == d.paid.cash + d.paid.card + d.paid.cliq;
+    }
+    function exSettle(b,id,d) {
+      let branch = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)).data;
+      let settings = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/settings/pos).data;
+      let ctr = getAfter(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/counters/pos).data;
+      let o = get(exDoc(b,id)).data;
+      return branch.active == true && branch.pricing == o.pricing && settings.enabled == true
+        && sparkSaleMember(b,me()) && exSaleShape(d,o) && exCheckPrice(b,o)
+        && ctr.seq == d.number && ctr.lastId == id && ctr.at == request.time
+        && exStockAfter(b,id,d.inSku) && exStockAfter(b,id,d.sku)
+        && exDeviceAfter(b,id,d.inImei,'متوفر') && exDeviceAfter(b,id,d.serial,'مباع');
+    }
+    match /erp/catchmobile/branches/{branchId}/salesReceipts/{id} {
+      allow create: if signed() && sparkRealBranch(branchId) && refId(id)
+        && exSettle(branchId,id,request.resource.data);
     }
 
     match /{document=**} { allow read, write: if false; }

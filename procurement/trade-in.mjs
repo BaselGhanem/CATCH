@@ -41,6 +41,11 @@ async function show(b,id,uid,current){
  active={b,id};$('detail').textContent='SKU '+x.sku+' | IMEI '+x.imei+' | بطارية '+x.battery+'% | '+x.condition+' | '+jod(x.valueFils)+' | '+({pending:'بانتظار الموافقة',approved:'معتمد',rejected:'مرفوض',cancelled:'ملغى'}[d.status]??d.status);
  $('review').hidden=!(d.status==='pending'&&d.actor!==uid);
  $('post').hidden=!(d.status==='approved'&&d.actor===uid);
+ if(d.status==='approved'&&d.actor===uid&&profile.role==='owner'){
+  const link=document.createElement('a');link.textContent='استبدل الجهاز بدل تسجيل شراء مستقل';
+  link.href='./exchange.html?branch='+encodeURIComponent(b)+'&id='+encodeURIComponent(id);
+  $('detail').append(' | ',link);
+ }
 }
 $('find').onsubmit=e=>{e.preventDefault();work(async(uid,current)=>{
  const b=val('branch'),id=val('rid');if(!bOk(b)||!idOk(id))throw Error('راجع الفرع ومعرف الطلب.');
