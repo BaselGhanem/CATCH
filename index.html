@@ -1,1 +1,25 @@
-
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CatchMobile ERP</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="app.js"></script>
+<script type="module" src="firebase-client.js"></script>
+</head>
+<body>
+<div class="shell">
+<aside id="sidebar">
+<div class="brand"><span class="mark">C</span><div><strong>CatchMobile</strong><small>ERP</small></div></div>
+<nav id="nav" aria-label="القائمة"></nav>
+<div class="sidefoot"><span class="online"></span> وضع تجريبي محلي</div>
+</aside>
+<main>
+<header><div class="header-left"><button class="icon-btn" id="menu" aria-label="القائمة">☰</button><div id="breadcrumb"></div></div><div class="tools"><button class="icon-btn" id="theme" aria-label="تغيير المظهر">◐</button><button class="icon-btn" id="search" aria-label="بحث شامل">⌕</button><div class="avatar">CM</div></div></header>
+<section class="content" id="content" aria-live="polite"></section>
+</main>
+</div>
+<dialog id="dialog"><form id="form"><div class="dialog-head"><h2 id="dialog-title"></h2><button class="icon-btn" type="button" id="close-dialog" aria-label="اغلاق">×</button></div><div id="dialog-body"></div><div class="dialog-footer" id="dialog-footer"><button type="button" class="secondary" id="cancel">الغاء</button><button class="primary" type="submit" id="submit">حفظ</button></div></form></dialog>
+<div id="toast" role="status"></div>
+</body>
+</html>

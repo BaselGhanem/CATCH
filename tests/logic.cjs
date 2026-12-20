@@ -1,0 +1,18 @@
+const assert=require('node:assert/strict'), vm=require('node:vm'),fs=require('node:fs'),crypto=require('node:crypto');
+const values=new Map(), nodes=new Map();
+const element=id=>{if(!nodes.has(id))nodes.set(id,{id,innerHTML:'',textContent:'',value:'',dataset:{},classList:{add(){},remove(){},toggle(){}},querySelectorAll(){return []},elements:{saleId:{}},showModal(){},close(){},focus(){},setSelectionRange(){}});return nodes.get(id)};
+const ctx={console,crypto,structuredClone,Date,Math,Intl,setTimeout:()=>0,clearTimeout(){},localStorage:{getItem:k=>values.get(k)||null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)},document:{getElementById:element,documentElement:{dataset:{}},querySelector:element,addEventListener(){}},location:{hash:''},window:{addEventListener(){}},confirm:()=>true};
+vm.createContext(ctx);vm.runInContext(fs.readFileSync('app.js','utf8'),ctx);
+const run=s=>vm.runInContext(s,ctx);
+run('seed()');
+let d=JSON.parse(values.get('catchmobile.demo.v1'));assert.equal(d.products.length,3);
+run(`transact('sale test',d=>{const p=d.products[0];stock(d,p.id,-2,'INV-00001','بيع');d.sales.push({id:'s',ref:'INV-00001',date:date(),total:10,cost:4,paid:10,subtotal:10,discount:0,items:[{id:p.id,name:p.name,qty:2,unit:5,cost:2,returned:0}]});payment(d,'قبض','INV-00001',10,'cash','test')})`);
+let x=JSON.parse(values.get('catchmobile.demo.v1'));assert.equal(x.products[0].qty,22);
+assert.throws(()=>run(`transact('invalid',d=>stock(d,d.products[0].id,-999,'x','x'))`),/الكمية غير كافية/);
+assert.equal(JSON.parse(values.get('catchmobile.demo.v1')).products[0].qty,22);
+run(`transact('partial return',d=>{const p=d.products[0];stock(d,p.id,1,'RET-00001','مرتجع');d.returns.push({date:date(),total:5,costRestored:2});d.sales[0].items[0].returned=1})`);
+run(`transact('repair',d=>{const p=d.products[2];stock(d,p.id,-1,'REP-00001','صيانة');d.repairs.push({invoiced:true,invoiceDate:date(),total:50,partsCost:22,history:[],status:'جاهز للتسليم',parts:[]})})`);
+run(`transact('expense',d=>d.expenses.push({date:date(),amount:2}))`);
+assert.equal(run('stats(date()).net'),29);
+for(const p of ['products','sales','purchases','returns','repairs','warranties','customers','suppliers','movements','finance','reports','audit','settings','dashboard'])run(`go('${p}')`);
+assert.equal(run('next(blank(),"INV")'),'INV-00001');console.log('PASS: stock validation, failed mutation rollback, partial return balance, repair part cost, operating profit, view rendering');

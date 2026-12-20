@@ -1,0 +1,31 @@
+const assert=require('node:assert/strict');
+const {chromium}=require('playwright');
+(async()=>{
+ const browser=await chromium.launch({headless:true,channel:'chromium',args:['--no-sandbox']});
+ const p=await browser.newPage({viewport:{width:1440,height:900}});
+ const errors=[];p.on('pageerror',e=>errors.push(e.message));
+ // Tests exercise local mode only. Cloud network access is intentionally blocked.
+ await p.route('https://**/*',r=>r.abort());
+ await p.goto('http://127.0.0.1:8765');
+ const click=(a)=>p.locator('[data-action="'+a+'"]').click();
+ const go=(page)=>p.locator('[data-page="'+page+'"]').first().click();
+ const submit=()=>p.locator('#submit').click();
+ const data=()=>p.evaluate(()=>JSON.parse(localStorage.getItem('catchmobile.demo.v1')));
+ await go('settings');await click('seed');
+ let d=await data();assert.equal(d.products.length,3);const id=d.products[0].id;
+ await go('sales');await click('new-sale');
+ await p.selectOption('#line-product',id);await p.fill('#line-qty','2');await p.click('#add-line');await submit();
+ d=await data();assert.equal(d.sales.length,1);assert.equal(d.products[0].qty,22);assert.equal(d.sales[0].cost,4);assert.equal(d.sales[0].total,10);
+ await go('returns');await click('new-return');await p.selectOption('[name=saleId]',d.sales[0].id);await p.selectOption('#return-product',id);await p.fill('[name=reason]','اختبار');await submit();
+ d=await data();assert.equal(d.returns[0].total,5);assert.equal(d.products[0].qty,23);
+ await go('repairs');await click('new-repair');await p.selectOption('[name=customerId]','demo-c');await p.fill('[name=device]','A56');await p.fill('[name=issue]','شاشة');await p.fill('[name=condition]','سليم');await submit();
+ d=await data();assert.equal(d.repairs.length,1);const r=d.repairs[0].id;await click('repair:'+r);await p.click('#repair-parts');await p.selectOption('[name=productId]',d.products[2].id);await submit();
+ d=await data();assert.equal(d.products[2].qty,3);assert.equal(d.repairs[0].partsCost,22);
+ await click('repair:'+r);await p.click('#repair-invoice');await p.fill('[name=labor]','10');await p.fill('[name=partsPrice]','40');await submit();d=await data();assert.equal(d.repairs[0].total,50);assert.equal(d.warranties.length,1);
+ await go('purchases');await click('new-purchase');await p.selectOption('[name=supplierId]','demo-s');await p.selectOption('#line-product',id);await p.fill('#line-qty','2');await p.fill('#line-price','3');await p.click('#add-line');await submit();d=await data();assert.equal(d.products[0].qty,25);assert.equal(d.purchases[0].total,6);
+ await go('finance');await click('new-expense');await p.fill('[name=name]','اختبار مصروف');await p.fill('[name=amount]','2');await submit();d=await data();assert.equal(d.expenses[0].amount,2);
+ await go('reports');assert.match(await p.locator('#content').innerText(),/29\.000/);
+ await go('dashboard');await p.screenshot({path:'/tmp/catchmobile-desktop.png',fullPage:true});
+ await p.setViewportSize({width:390,height:844});await p.screenshot({path:'/tmp/catchmobile-mobile.png',fullPage:true});
+ assert.deepEqual(errors,[]);await browser.close();console.log('PASS: sale, partial return, repair parts + invoice, warranty, purchase, expenses, profit, desktop/mobile');
+})().catch(e=>{console.error(e);process.exit(1)});
