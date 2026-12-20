@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CatchMobile ERP - ادارة النظام</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="foundation/foundation.css"></head>
+<body>
+<header class="foundation-head"><a class="foundation-brand" href="index.html"><span class="mark">C</span><strong>CatchMobile ERP</strong></a><div class="actions"><span id="identity" class="muted"></span><button id="login" class="primary">الدخول باستخدام Google</button><button id="logout" class="secondary" hidden>تسجيل الخروج</button></div></header>
+<main class="foundation-wrap">
+<div class="page-head"><div><h1>ادارة النظام</h1><p>المرحلة الاولى - الصلاحيات والفروع وتجهيز ترحيل البيانات</p></div><a href="index.html" class="secondary">العودة للنظام التجريبي</a></div>
+<div id="message" class="notice" role="status">جاري التحقق من تسجيل الدخول...</div>
+<section id="workspace" hidden>
+<div class="grid" id="overview"></div>
+<div class="foundation-tabs"><button data-tab="branches" class="active">الفروع</button><button data-tab="members">الموظفون والصلاحيات</button><button data-tab="audit">سجل الرقابة</button><button data-tab="migration">ترحيل البيانات</button></div>
+<section id="view"></section>
+</section>
+</main>
+<dialog id="edit-dialog"><form id="edit-form"><div class="dialog-head"><h2 id="edit-title"></h2><button type="button" id="edit-close" class="icon-btn" aria-label="اغلاق">×</button></div><div id="edit-body"></div><div class="dialog-footer"><button type="button" id="edit-cancel" class="secondary">الغاء</button><button id="edit-save" class="primary">اعتماد</button></div></form></dialog>
+<script type="module" src="foundation/admin.mjs"></script>
+</body></html>
