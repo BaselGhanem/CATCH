@@ -8,10 +8,10 @@ Serve the repository with a local HTTP server (e.g. `python -m http.server 8765`
 Product and SKU inventory, weighted-average purchasing cost, customers and suppliers, sales, collections, line-level partial sales returns, stock adjustments and movement ledger, repair intake/status, repair part issuance and invoice collection, repair warranties, expenses/cash movement, operating profit, audit demo, JSON backup, CSV report and print invoice.
 
 ## Firebase (catch-262b5)
-1. Enable Email/Password under Firebase Authentication and create a designated owner user.
+1. Enable the Google provider under Firebase Authentication. Add the hosting domain (for GitHub Pages: baselghanem.github.io) to Authentication > Settings > Authorized domains. Sign in once through Google to generate the designated owner UID.
 2. In Firestore create collection **members**, document ID = that user's Firebase Auth UID. Fields: `active` (boolean true), `role` (string owner). Never allow users to edit membership from the client.
 3. Publish the provided `firestore.rules` after reviewing them. They restrict the preview workspace to authorized owners; all other access is denied.
-4. Sign in from Settings. A new empty cloud preview workspace is created only on the first successful mutation. Sign out to go back to the isolated local demo.
+4. Sign in with Google from Settings. A new empty cloud preview workspace is created only on the first successful mutation. Sign out to go back to the isolated local demo.
 5. Do not use real customer information yet. No cloud validation or deployed rules have been tested.
 
 ## Known limits and next work
