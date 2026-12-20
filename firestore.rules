@@ -263,6 +263,75 @@ service cloud.firestore {
       let d = getAfter(pilotReceipt(b,id)).data;
       return d.get('kind','single') == 'basket' ? d[sku] == delta : d.stockId == sku && d.qty == delta;
     }
+    function pilotReturnDoc(b,id) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/posPilotReturns/$(id);
+    }
+    function pilotTally(b,sale) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/posPilotReturnBalances/$(sale);
+    }
+    function pilotSold(d,sku) {
+      return d.get('kind','single') == 'basket' ? d[sku] : (d.stockId == sku ? d.qty : 0);
+    }
+    function pilotSoldPrice(d,sku) {
+      return d.get('kind','single') == 'basket'
+        ? (sku == 'cable' ? d.cablePrice : d.phonePrice)
+        : (d.stockId == sku ? d.unitPrice : 0);
+    }
+    function pilotRestore(b,id,sku,delta) {
+      let p = pilotReturnDoc(b,id);
+      let d = getAfter(p).data;
+      return !exists(p) && d[sku] == delta;
+    }
+    function pilotReturnStock(b,id,sku,qty) {
+      let p = pilotStock(b,sku);
+      return qty == 0 || pilotReturnStockMatches(p,id,qty);
+    }
+    function pilotReturnStockMatches(p,id,qty) {
+      let next = getAfter(p).data;
+      return next.qty == get(p).data.qty + qty && next.lastId == id;
+    }
+    function pilotReturnMatches(b,id,d) {
+      let s = get(pilotReceipt(b,d.saleId)).data;
+      let p = pilotTally(b,d.saleId);
+      let next = getAfter(p).data;
+      return d.saleNumber == s.number
+        && next.lastId == id && next.cable == d.priorCable + d.cable && next.phone == d.priorPhone + d.phone
+        && next.cable <= pilotSold(s,'cable') && next.phone <= pilotSold(s,'phone')
+        && d.total == d.cable * pilotSoldPrice(s,'cable') + d.phone * pilotSoldPrice(s,'phone')
+        && pilotReturnStock(b,id,'cable',d.cable) && pilotReturnStock(b,id,'phone',d.phone);
+    }
+    function pilotTallyChange(b,sale,prevCable,prevPhone) {
+      let n = request.resource.data;
+      let d = getAfter(pilotReturnDoc(b,n.lastId)).data;
+      return n.keys().hasOnly(['cable','phone','lastId']) && refId(n.lastId)
+        && d.saleId == sale && d.priorCable == prevCable && d.priorPhone == prevPhone
+        && n.cable == prevCable + d.cable && n.phone == prevPhone + d.phone
+        && (n.cable > prevCable || n.phone > prevPhone);
+    }
+    match /erp/catchmobile/branches/{branchId}/posPilotReturnBalances/{saleId} {
+      allow get: if pilotOpen(branchId);
+      allow create: if pilotOpen(branchId) && pilotTallyChange(branchId,saleId,0,0);
+      allow update: if pilotOpen(branchId)
+        && pilotTallyChange(branchId,saleId,resource.data.cable,resource.data.phone);
+      allow delete, list: if false;
+    }
+    match /erp/catchmobile/branches/{branchId}/posPilotReturns/{returnId} {
+      allow get: if pilotOpen(branchId);
+      allow list: if pilotOpen(branchId) && request.query.limit <= 25;
+      allow create: if pilotOpen(branchId) && refId(returnId)
+        && request.resource.data.keys().hasOnly(['saleId','saleNumber','cable','phone','priorCable','priorPhone','total','reason','actor','at'])
+        && refId(request.resource.data.saleId)
+        && request.resource.data.cable is int && request.resource.data.cable >= 0 && request.resource.data.cable <= 12
+        && request.resource.data.phone is int && request.resource.data.phone >= 0 && request.resource.data.phone <= 1
+        && request.resource.data.cable + request.resource.data.phone > 0
+        && request.resource.data.priorCable is int && request.resource.data.priorCable >= 0
+        && request.resource.data.priorPhone is int && request.resource.data.priorPhone >= 0
+        && request.resource.data.total is int && request.resource.data.total > 0
+        && note(request.resource.data.reason)
+        && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time
+        && pilotReturnMatches(branchId,returnId,request.resource.data);
+      allow update, delete: if false;
+    }
     match /erp/catchmobile/branches/{branchId}/posPilotRegister/sandbox {
       allow get: if pilotOpen(branchId);
       allow create: if owner() && pilotBranch(branchId)
@@ -283,9 +352,12 @@ service cloud.firestore {
       allow update: if pilotOpen(branchId) && stockId in ['cable','phone']
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qty','lastId'])
         && request.resource.data.qty is int && request.resource.data.qty >= 0
-        && request.resource.data.qty < resource.data.qty && refId(request.resource.data.lastId)
-        && !exists(pilotReceipt(branchId,request.resource.data.lastId))
-        && pilotDeduction(branchId,request.resource.data.lastId,stockId,resource.data.qty - request.resource.data.qty);
+        && refId(request.resource.data.lastId)
+        && ((request.resource.data.qty < resource.data.qty
+          && !exists(pilotReceipt(branchId,request.resource.data.lastId))
+          && pilotDeduction(branchId,request.resource.data.lastId,stockId,resource.data.qty - request.resource.data.qty))
+        || (request.resource.data.qty > resource.data.qty
+          && pilotRestore(branchId,request.resource.data.lastId,stockId,request.resource.data.qty - resource.data.qty)));
       allow delete: if false;
     }
     match /erp/catchmobile/branches/{branchId}/posPilotReceipts/{receiptId} {

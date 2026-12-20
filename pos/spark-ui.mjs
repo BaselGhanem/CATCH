@@ -15,7 +15,8 @@ receiptPrint.textContent=`@media print {
  body.catch-print-receipt main.app { display:block !important; max-width:none !important; width:auto !important; margin:0 !important; padding:0 !important; }
  body.catch-print-receipt main.app > :not(#workspace),
  body.catch-print-receipt #workspace > :not(#receipt),
- body.catch-print-receipt #receipt .actions { display:none !important; }
+ body.catch-print-receipt #receipt .actions,
+ body.catch-print-receipt #receipt .return-editor { display:none !important; }
  body.catch-print-receipt #workspace { display:block !important; }
  body.catch-print-receipt #receipt { display:block !important; border:0 !important; box-shadow:none !important; padding:0 !important; break-inside:avoid; }
 }`;
@@ -86,7 +87,7 @@ async function refreshReport(){
  }
  table.append(thead,tbody);wrap.append(table);area.replaceChildren(dl,wrap);
 }
-async function reload(){const here=ctx;const next=await here.api.read();if(ctx===here){state=next;render();await refreshReport();}}
+async function reload(){const here=ctx;const next=await here.api.read();if(ctx===here){state=next;render();await refreshReport();await refreshReturns();}}
 function showReceipt(s,focus=false){
  const dl=el('dl'),title=el('h2','وصل تجريبي رقم '+s.number);
  title.tabIndex=-1;
@@ -99,9 +100,89 @@ function showReceipt(s,focus=false){
  dl.append(line('الاجمالي',money(s.total)));
  methods.forEach((k,i)=>dl.append(line(labels[i],money(s[k]))));
  const actions=el('div'),print=el('button','طباعة او حفظ PDF');actions.className='actions';
- print.type='button';print.onclick=printReceipt;actions.append(print);
- $('receipt').replaceChildren(title,el('p','CATCH | وصل تجريبي، ليس فاتورة ضريبية'),dl,actions);$('receipt').hidden=false;
+ print.type='button';print.onclick=printReceipt;
+ const showReturn=el('button','تسجيل مرتجع'),editor=el('div');
+ showReturn.type='button';editor.className='return-editor';
+ showReturn.onclick=()=>work(()=>returnEditor(ctx,s,editor));
+ actions.append(print,showReturn);
+ $('receipt').replaceChildren(title,el('p','CATCH | وصل تجريبي، ليس فاتورة ضريبية'),dl,actions,editor);$('receipt').hidden=false;
  if(focus){$('receipt').scrollIntoView({block:'nearest'});title.focus({preventScroll:true});}
+}
+function returnKey(here,sale){return 'catch-pos-pilot-return:'+here.uid+':'+here.branchId+':'+sale.id;}
+async function returnEditor(here,sale,editor){
+ const key=returnKey(here,sale),saved=JSON.parse(localStorage.getItem(key)||'null');
+ if(saved){
+  const found=await here.api.lookupReturn(saved.id);
+  if(found){
+   if(found.actor!==here.uid||found.saleId!==sale.id)throw Error('معرف الارجاع مسجل ببيانات مختلفة.');
+   localStorage.removeItem(key);editor.replaceChildren(el('p','المرتجع محفوظ: '+money(found.total)));await reload();return;
+  }
+ }
+ const balance=await here.api.remaining(sale.id);
+ if(ctx!==here)return;
+ editor.replaceChildren(el('h3','مرتجع من فاتورة '+sale.number));
+ if(!saved&&!ids.some(k=>balance[k]>0)){
+  editor.append(el('p','تم ارجاع كامل كميات الفاتورة.'));return;
+ }
+ if(saved)editor.append(el('p','معاملة سابقة غير مؤكدة. يمكن اعادة نفس المعاملة فقط لتفادي الازدواج.'));
+ const form=el('form'),fields=el('div'),reason=el('textarea'),submit=el('button',saved?'تحقق واعد نفس المرتجع':'سجل المرتجع وعدل المخزون');
+ const group=Object.fromEntries(ids.map(k=>{
+  const field=el('input'),label=el('label',names[k]+' | متبقي '+balance[k]);
+  field.type='number';field.min='0';field.step='1';field.max=String(balance[k]);field.required=true;
+  field.value=String(saved?.payload?.[k]??0);field.disabled=!!saved||balance[k]===0;
+  label.append(field);fields.append(label);return [k,field];
+ }));
+ fields.className='fields';reason.required=true;reason.maxLength=300;reason.rows=2;
+ reason.value=saved?.payload?.reason??'';reason.disabled=!!saved;
+ const reasonLabel=el('label','سبب الارجاع');reasonLabel.append(reason);submit.type='submit';
+ const estimate=el('p'),readQty=k=>group[k].valueAsNumber;
+ const recalc=()=>{
+  const amounts=ids.map(readQty);
+  const total=receiptLines(sale).reduce((n,l)=>n+readQty(l.stockId)*l.price,0);
+  estimate.textContent=Number.isFinite(total)?'قيمة المرتجع حسب سعر الفاتورة: '+money(total):'راجع الكميات.';
+  submit.disabled=!saved&&(!amounts.every((n,i)=>Number.isInteger(n)&&n>=0&&n<=balance[ids[i]])||!amounts.some(n=>n>0)||!reason.value.trim());
+ };
+ ids.forEach(k=>group[k].oninput=recalc);reason.oninput=recalc;
+ form.append(fields,reasonLabel,estimate,el('p','هذا يسجل المرتجع ويعيد الكمية للمخزون. لا يرسل دفعة او يحول مالا.'),submit);
+ form.onsubmit=e=>{e.preventDefault();work(async()=>{
+  if(ctx!==here)return;
+  const draft=saved??{id:crypto.randomUUID(),payload:{saleId:sale.id,cable:readQty('cable'),phone:readQty('phone'),reason:reason.value.trim()}};
+  localStorage.setItem(key,JSON.stringify(draft));submit.disabled=true;
+  let record;
+  try{record=await here.api.postReturn(draft.id,draft.payload);}
+  catch(error){
+   try{
+    record=await here.api.lookupReturn(draft.id);
+    if(record&&(record.actor!==here.uid||record.saleId!==sale.id))record=null;
+   }catch{}
+   if(!record){
+    if(error?.message==='الكمية تتجاوز المتبقي في الفاتورة.')localStorage.removeItem(key);
+    editor.replaceChildren(el('p','لم يتم تأكيد المرتجع. افتح تسجيل مرتجع مرة ثانية لمراجعة الحالة.'));
+    throw error;
+   }
+  }
+  localStorage.removeItem(key);editor.replaceChildren(el('p','تم تسجيل المرتجع: '+money(record.total)));
+  status('تم حفظ مرتجع الفاتورة '+sale.number+' واعادة الكمية للمخزون.');await reload();
+ });};
+ editor.append(form);recalc();
+}
+async function refreshReturns(){
+ const here=ctx,area=$('returns-report');
+ try{
+  const rows=await here.api.returnReport();
+  if(ctx!==here)return;
+  if(!rows.length){area.replaceChildren(el('p','لا توجد مرتجعات مؤكدة في هذا الفرع.'));return;}
+  area.replaceChildren(...rows.map(r=>{
+   const row=el('div');row.className='queue-row';
+   const list=ids.filter(k=>r[k]>0).map(k=>names[k]+' × '+r[k]).join(' + ');
+   row.append(el('strong','فاتورة '+r.saleNumber+' | '+money(r.total)),el('span',list+' | '+r.reason));
+   if(typeof r.at?.toDate==='function')row.append(el('span',receiptTime.format(r.at.toDate())));
+   return row;
+  }));
+ }catch(e){
+  if(ctx!==here)return;
+  area.replaceChildren(el('p',e?.code==='permission-denied'?'نشر قواعد Firebase المحدثة مطلوب لتفعيل المرتجعات.':'تعذر جلب المرتجعات. جرب تحديث التقرير.'));
+ }
 }
 function clearForm(){for(const k of methods)$(k).value='0';for(const k of ids)qtyInput(k).value='0';}
 function finish(record){persist(null);clearForm();showReceipt(record);render();status('تم التحقق من الوصل: '+record.number);}
@@ -118,13 +199,13 @@ async function send(){
   try{await doCheck();}catch{}if(!pending)return;canDiscard=definite;status((err?.message||'تعذر الاتصال.')+' اذا لم يتضح الحفظ، تحقق من الوصل قبل المحاولة.',true);}
 }
 async function work(fn){if(busy)return;busy=true;$('branch-form').querySelector('button').disabled=true;$('logout').disabled=true;render();
- try{await fn();}catch(err){status(err?.code==='permission-denied'?'Firebase رفض العملية. تحقق من عضوية المالك وقواعد Pilot.':err?.message||'تعذر تنفيذ العملية.',true);}
+ try{await fn();}catch(err){status(err?.code==='permission-denied'?'Firebase رفض العملية. تحقق من صلاحية الحساب ونشر قواعد CATCH المحدثة.':err?.message||'تعذر تنفيذ العملية.',true);}
  finally{busy=false;$('branch-form').querySelector('button').disabled=false;$('logout').disabled=false;render();}}
 $('login').onclick=()=>signInWithPopup(auth,provider).catch(e=>status(e.message,true));$('logout').onclick=()=>signOut(auth);
 $('branch-form').onsubmit=e=>{e.preventDefault();work(async()=>{const branchId=$('branch').value.trim().toLowerCase(),uid=user?.uid;if(!uid)return;ctx=null;state=null;pending=null;$('workspace').hidden=true;$('receipt').hidden=true;
- const api=openSparkRegister({db,sdk,branchId,uid});const next=await api.read();if(user?.uid!==uid)return;ctx={api,uid,branchId};state=next;pending=readPending();confirmedMissing=false;canDiscard=false;clearForm();$('workspace').hidden=false;render();status(pending?'تحقق من الوصل الخاص بمعاملتك غير المؤكدة.':'تم فتح الفرع التجريبي.');$('report').replaceChildren();await refreshReport();});};
+ const api=openSparkRegister({db,sdk,branchId,uid});const next=await api.read();if(user?.uid!==uid)return;ctx={api,uid,branchId};state=next;pending=readPending();confirmedMissing=false;canDiscard=false;clearForm();$('workspace').hidden=false;render();status(pending?'تحقق من الوصل الخاص بمعاملتك غير المؤكدة.':'تم فتح الفرع التجريبي.');$('report').replaceChildren();await refreshReport();await refreshReturns();});};
 $('seed').onclick=()=>work(async()=>{const count=await ctx.api.seed();await reload();status(count?'تم تجهيز '+count+' سجلات اختبار ناقصة.':'البيانات مجهزة مسبقا.');});
-$('refresh-report').onclick=()=>work(async()=>{await refreshReport();status('تم تحديث التقرير التجريبي.');});
+$('refresh-report').onclick=()=>work(async()=>{await refreshReport();await refreshReturns();status('تم تحديث التقرير التجريبي.');});
 $('reload').onclick=()=>work(async()=>{await reload();status('تم تحديث الرصيد التجريبي.');});
 $('sale').onsubmit=e=>{e.preventDefault();if(!busy&&!pending&&!$('post').disabled)work(async()=>{const payload=validateCheckout(purchase());persist({id:crypto.randomUUID(),payload});render();await send();});};
 $('check').onclick=()=>work(doCheck);

@@ -75,5 +75,50 @@ export function openSparkRegister({db,sdk,branchId,uid}){
   const result=await getDocsFromServer(query(source,orderBy('number','desc'),limit(25)));
   return result.docs.map(response);
  }
- return {read,seed,lookup,post,report};
+ const returned=(sale)=>ref('posPilotReturnBalances',sale);
+ const reversal=(id)=>ref('posPilotReturns',id);
+ function sold(d,k){return d.kind==='basket'?d[k]:d.stockId===k?d.qty:0;}
+ function salePrice(d,k){return d.kind==='basket'?d[k+'Price']:d.stockId===k?d.unitPrice:0;}
+ async function remaining(saleId){
+  requireId(saleId);
+  const [sale,balance]=await Promise.all([getDocFromServer(receipt(saleId)),getDocFromServer(returned(saleId))]);
+  if(!sale.exists())fail('الفاتورة غير موجودة.');
+  const b=balance.data()??{},d=sale.data();
+  return Object.fromEntries(Object.keys(PILOT_ITEMS).map(k=>[k,sold(d,k)-(b[k]??0)]));
+ }
+ async function postReturn(id,input){
+  requireId(id);
+  const {saleId,cable,phone,reason}=input??{};requireId(saleId);
+  if(!Number.isInteger(cable)||cable<0||cable>12||!Number.isInteger(phone)||phone<0||phone>1||cable+phone===0||
+   typeof reason!=='string'||!reason.trim()||reason.length>300)fail('حدد الكميات وسبب الارجاع.');
+  const payload={saleId,cable,phone,reason};
+  return runTransaction(db,async tx=>{
+   const old=await tx.get(reversal(id));
+   if(old.exists()){
+    const prior=old.data();
+    if(prior.actor!==uid||Object.entries(payload).some(([k,v])=>prior[k]!==v))fail('معرف الارجاع مسجل ببيانات مختلفة.');
+    return response(old);
+   }
+   const ids=Object.keys(PILOT_ITEMS).filter(k=>payload[k]>0),tally=returned(saleId);
+   const [source,balance,...rows]=await Promise.all([tx.get(receipt(saleId)),tx.get(tally),...ids.map(k=>tx.get(stock(k)))]);
+   if(!source.exists()||rows.some(row=>!row.exists()))fail('الفاتورة او المخزون غير متاح.');
+   const d=source.data(),b=balance.data()??{cable:0,phone:0};
+   if(cable+b.cable>sold(d,'cable')||phone+b.phone>sold(d,'phone'))fail('الكمية تتجاوز المتبقي في الفاتورة.');
+   if(rows.some(row=>!Number.isSafeInteger(row.data().qty)||row.data().qty<0))fail('رصيد المخزون غير صالح.');
+   const total=ids.reduce((n,k)=>n+payload[k]*salePrice(d,k),0);
+   if(!Number.isSafeInteger(total)||total<1)fail('قيمة الارجاع غير صالحة.');
+   const record={...payload,saleNumber:d.number,priorCable:b.cable,priorPhone:b.phone,total,actor:uid,at:serverTimestamp()};
+   tx.set(tally,{cable:b.cable+cable,phone:b.phone+phone,lastId:id});
+   for(let i=0;i<ids.length;i++)tx.update(stock(ids[i]),{qty:rows[i].data().qty+payload[ids[i]],lastId:id});
+   tx.set(reversal(id),record);
+   return {id,...record,at:null};
+  });
+ }
+ async function lookupReturn(id){requireId(id);return response(await getDocFromServer(reversal(id)));}
+ async function returnReport(){
+  const source=collection(db,...root,'posPilotReturns');
+  const result=await getDocsFromServer(query(source,orderBy('at','desc'),limit(25)));
+  return result.docs.map(response);
+ }
+ return {read,seed,lookup,post,report,remaining,postReturn,lookupReturn,returnReport};
 }
