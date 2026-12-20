@@ -79,3 +79,12 @@ body>.foundation-head~.foundation-wrap{padding-block-start:1.2rem}
 @media(max-width:375px){.workspace-top{padding-inline:9px}.workspace-top .icon-btn{min-width:32px;height:39px}.workspace-module-grid{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){#sidebar,button{transition:none!important}}
 @media print{.workspace-hero,.workspace-top,.nav-scrim{display:none!important}}
+
+/* Default-deny presentation: only the login gate paints before Firebase access. */
+.catch-auth{min-height:100vh;min-height:100svh;display:grid;place-items:center;padding:20px;background:radial-gradient(ellipse at 72% 26%,#a32d554a,transparent 46%),#2c101b;color:#fff}
+.catch-auth-card{width:min(26rem,100%);padding:clamp(1.5rem,6vw,2.8rem);background:#fff;color:#2a1920;border:1px solid #ddb3c2;border-radius:1.15rem;box-shadow:0 15px 65px #14070e75;text-align:center}
+.catch-auth-mark{margin:auto;display:grid;place-items:center;width:3.3rem;height:3.3rem;border-radius:.9rem;background:#8d2344;color:#fff;font:800 1.8rem/1 Arial,sans-serif}
+.catch-auth .workspace-eyebrow{color:#951f3d;margin-block:1.05rem .25rem}
+.catch-auth h1{font-size:clamp(1.45rem,4vw,2rem);line-height:1.25;margin:0 0 1.35rem;font-weight:800}
+.catch-auth button{width:100%;min-height:48px}.catch-auth p[role=alert]{color:#7c2140;background:#f8ecf0;border-radius:.6rem;padding:.6rem .7rem;margin-block:1rem 0;font-size:.85rem}
+#private-shell[hidden],#auth-gate[hidden]{display:none!important}

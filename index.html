@@ -4,13 +4,19 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CatchMobile ERP</title>
 <link rel="stylesheet" href="style.css?v=studio1">
-<link rel="stylesheet" href="workspace.css?v=studio1">
+<link rel="stylesheet" href="workspace.css?v=login1">
 <link rel="stylesheet" href="invoice.css?v=2">
-<script defer src="app.js?v=studio1"></script>
-<script type="module" src="firebase-client.js"></script>
+<script defer src="app.js?v=login1"></script>
+<script type="module" src="firebase-client.js?v=login1"></script>
 </head>
 <body>
-<div class="shell">
+<main class="catch-auth" id="auth-gate" aria-labelledby="auth-title">
+<div class="catch-auth-card"><div class="catch-auth-mark" aria-hidden="true">C</div>
+<p class="workspace-eyebrow">CATCH WORKSPACE</p><h1 id="auth-title">تسجيل الدخول</h1>
+<button type="button" id="auth-login" class="primary" disabled>الدخول باستخدام Google</button>
+<p id="auth-problem" role="alert" hidden></p>
+</div></main>
+<div class="shell" id="private-shell" hidden inert>
 <aside id="sidebar">
 <div class="brand"><span class="mark" aria-hidden="true">C</span><div><strong>CATCH</strong><small>RETAIL WORKSPACE</small></div></div>
 <nav id="nav" aria-label="القائمة"></nav>
@@ -23,8 +29,8 @@
 <section class="content" id="content" aria-live="polite"></section>
 </main>
 </div>
-<dialog id="dialog"><form id="form"><div class="dialog-head"><h2 id="dialog-title"></h2><button class="icon-btn" type="button" id="close-dialog" aria-label="اغلاق">×</button></div><div id="dialog-body"></div><div class="dialog-footer" id="dialog-footer"><button type="button" class="secondary" id="cancel">الغاء</button><button class="primary" type="submit" id="submit">حفظ</button></div></form></dialog>
-<dialog id="workspace-modules-dialog" aria-labelledby="workspace-modules-title">
+<dialog id="dialog" inert><form id="form"><div class="dialog-head"><h2 id="dialog-title"></h2><button class="icon-btn" type="button" id="close-dialog" aria-label="اغلاق">×</button></div><div id="dialog-body"></div><div class="dialog-footer" id="dialog-footer"><button type="button" class="secondary" id="cancel">الغاء</button><button class="primary" type="submit" id="submit">حفظ</button></div></form></dialog>
+<dialog id="workspace-modules-dialog" inert aria-labelledby="workspace-modules-title">
 <div class="dialog-head"><div><div class="workspace-eyebrow">CATCH / BRANCH TOOLS</div><h2 id="workspace-modules-title">عمليات الفروع</h2></div><button type="button" class="icon-btn" id="close-modules" aria-label="اغلاق">×</button></div>
 <div class="workspace-module-body">
 <p>اختر العملية اللي بدك تكملها على فرعك.</p>
