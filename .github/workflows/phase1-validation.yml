@@ -2,7 +2,7 @@ name: Phase 1 validation
 on:
   pull_request:
   push:
-    branches: [phase-1-foundation]
+    branches: [phase-1-foundation, phase-1-spark-completion]
 permissions:
   contents: read
 jobs:
@@ -23,7 +23,9 @@ jobs:
           node tests/logic.cjs
           node tests/foundation.mjs
           node --check foundation/admin.mjs
+          node --check foundation/branches.mjs
+          node --test tests/backup.test.mjs
       - name: Install rules test dependencies
-        run: npm install --prefix tests --no-audit --no-fund
+        run: npm ci --prefix tests --no-audit --no-fund
       - name: Isolated Firebase emulator tests
         run: npx --yes firebase-tools@14.17.0 emulators:exec --only firestore --project demo-catchmobile "node --test tests/firestore-rules.test.mjs"

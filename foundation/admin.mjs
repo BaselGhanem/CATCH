@@ -1,14 +1,16 @@
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
-import {getFirestore,doc,collection,getDocFromServer,getDocsFromServer,writeBatch,serverTimestamp,runTransaction,orderBy,query,limit} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
-import {ROLE_NAMES,ROLE_CAPS,CAP_LABELS,STAFF_ROLES,can,canManage,normalize,digest,V2_COLLECTIONS} from './model.mjs';
+import {getFirestore,doc,collection,getDocFromServer,getDocsFromServer,writeBatch,serverTimestamp,runTransaction,orderBy,query,limit,onSnapshot} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
+import {ROLE_NAMES,ROLE_CAPS,CAP_LABELS,STAFF_ROLES,can,canManage,normalize,digest} from './model.mjs';
+import {sealBackup,downloadBackup,openBackup,MAX_BACKUP_FILE_BYTES} from './backup.mjs';
+import {stageSnapshot,verifyStaged} from './staging.mjs';
 const config={apiKey:'AIzaSyAkLxyX9UOCk7AwwMdGiZ8ITiR_rKrFfmA',authDomain:'catch-262b5.firebaseapp.com',projectId:'catch-262b5',storageBucket:'catch-262b5.firebasestorage.app',messagingSenderId:'596446097181',appId:'1:596446097181:web:d54fac69ddafa0d9273bf4'};
 const app=initializeApp(config),auth=getAuth(app),db=getFirestore(app),provider=new GoogleAuthProvider();provider.setCustomParameters({prompt:'select_account'});
 const $=id=>document.getElementById(id), E=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const base=['erp','catchmobile'];const ref=(...p)=>doc(db,...base,...p), col=(...p)=>collection(db,...base,...p);
 const memberRef=id=>doc(db,'members',id);const list=async c=>(await getDocsFromServer(c)).docs.map(d=>({id:d.id,...d.data()}));
 const uid=()=>crypto.randomUUID();
-let member=null,actor=null,branches=[],members=[],tab='branches',busy=false,prepared=null,session=0;
+let member=null,actor=null,branches=[],members=[],tab=new URLSearchParams(location.search).get('tab')==='migration'?'migration':'branches',busy=false,prepared=null,session=0,watchMember=null;
 const isOwner=()=>member?.role==='owner'&&member.active===true;
 const notice=(s,type='')=>{$('message').textContent=s;$('message').className='notice '+type};
 const required=(v,m)=>{if(!v)throw Error(m)};
@@ -18,17 +20,21 @@ const label=(text,name,value='',extra='')=>`<label>${E(text)}<input name="${name
 const badge=(v)=>`<span class="badge ${v?'':'warn'}">${v?'فعال':'معطل'}</span>`;
 const panel=(title,body)=>`<div class="panel"><h2>${E(title)}</h2>${body}</div>`;
 function setBusy(v){busy=v;$('edit-save').disabled=v;$('edit-close').disabled=v;$('edit-cancel').disabled=v}
-function edit(title,body,save){$('edit-title').textContent=title;$('edit-save').textContent='اعتماد';$('edit-body').innerHTML=body;$('edit-form').onsubmit=async e=>{e.preventDefault();if(busy)return;setBusy(true);try{await save(new FormData(e.target));$('edit-dialog').close();await refresh();notice('تم الحفظ مع سجل رقابي.','ok')}catch(e){notice('لم يتم الحفظ: '+e.message,'error')}finally{setBusy(false)}};$('edit-dialog').showModal()}
+function edit(title,body,save){$('edit-title').textContent=title;$('edit-save').textContent='اعتماد';$('edit-body').innerHTML=body;$('edit-form').onsubmit=async e=>{e.preventDefault();if(busy)return;setBusy(true);try{const result=await save(new FormData(e.target));$('edit-dialog').close();await refresh();notice(typeof result==='string'?result:'تمت العملية.','ok')}catch(e){notice('لم يتم الحفظ: '+e.message,'error')}finally{setBusy(false)}};$('edit-dialog').showModal()}
 $('edit-close').onclick=$('edit-cancel').onclick=()=>{if(!busy)$('edit-dialog').close()};$('edit-dialog').addEventListener('cancel',e=>{if(busy)e.preventDefault()});
 async function refresh(){
  if(!actor)return;
- const s=await getDocFromServer(memberRef(actor.uid));member=s.exists()?s.data():null;
+ const current=session,uid=actor.uid;
+ const s=await getDocFromServer(memberRef(uid)); if(current!==session||actor?.uid!==uid)return; member=s.exists()?s.data():null;
  required(member?.active===true,'الحساب غير مفعل. UID: '+actor.uid);
- if(isOwner()){[branches,members]=await Promise.all([list(col('branches')),list(collection(db,'members'))])}
- else {branches=(await Promise.all((member.branchIds||[]).map(async id=>{const x=await getDocFromServer(ref('branches',id));return x.exists()?{id:x.id,...x.data()}:null}))).filter(Boolean);members=[]}
+ let visibleBranches,visibleMembers;
+ if(isOwner()){[visibleBranches,visibleMembers]=await Promise.all([list(col('branches')),list(collection(db,'members'))])}
+ else {visibleBranches=(await Promise.all((member.branchIds||[]).map(async id=>{const x=await getDocFromServer(ref('branches',id));return x.exists()?{id:x.id,...x.data()}:null}))).filter(Boolean);visibleMembers=[]}
+ if(current!==session||actor?.uid!==uid||!member?.active)return;
+ branches=visibleBranches;members=visibleMembers;
  $('overview').innerHTML=[['حساب الدخول',ROLE_NAMES[member.role]||member.role],['الفروع المتاحة',branches.length],['الموظفون',isOwner()?members.length:'—'],['قاعدة البيانات','V2 - تجهيز']].map(([l,v])=>`<div class="kpi"><div class="kpi-label">${E(l)}</div><div class="kpi-value">${E(v)}</div></div>`).join('');
  document.querySelectorAll('[data-tab]').forEach(b=>b.disabled=(['audit','migration'].includes(b.dataset.tab)&&!isOwner())||(b.dataset.tab==='members'&&!isOwner()&&!can(member,'staff.manage')));
- if(!isOwner()&&['audit','migration'].includes(tab))tab='branches';
+ if(!isOwner()&&(['audit','migration'].includes(tab)||(tab==='members'&&!can(member,'staff.manage'))))tab='branches';
  await render();
 }
 async function pairedWrite(kind,id,path,data,createOnly=false){
@@ -49,32 +55,69 @@ function memberForm(old=null){required(isOwner()||can(member,'staff.manage'),'ل
 async function render(){
  if(!member?.active)return;
  document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
- if(tab==='branches')$('view').innerHTML=panel('ادارة الفروع',(isOwner()?`<div class="toolbar">${button('اضافة فرع','branch-new','','primary')}</div>`:'')+table(['الرمز','الاسم','العنوان','التسعير','الحالة','اجراء'],branches.map(b=>[E(b.id),E(b.name),E(b.address),b.pricing==='independent'?'مستقل':'موحد',badge(b.active),isOwner()?button('تعديل','branch-edit',b.id):'—']))+`<p class="muted">هذا السجل يحدد نطاق الوصول. المخزون والصندوق والتحويلات التشغيلية لا تزال على النسخة التجريبية القديمة حتى اعتماد الترحيل.</p>`);
+ if(tab==='branches')$('view').innerHTML=panel('ادارة الفروع',(isOwner()?`<div class="toolbar">${button('اضافة فرع','branch-new','','primary')}</div>`:'')+table(['الرمز','الاسم','العنوان','التسعير','الحالة','اجراء'],branches.map(b=>[E(b.id),E(b.name),E(b.address),b.pricing==='independent'?'مستقل':'موحد',badge(b.active),isOwner()?button('تعديل','branch-edit',b.id):'—']))+`<p class="muted">هذا السجل يحدد نطاق الوصول. تعرض لوحة تشغيل الفروع بيانات V2 عند توفرها. لا ترحل الطلبات الارصدة تلقائيا.</p>`);
  if(tab==='members')$('view').innerHTML=panel('الموظفون والصلاحيات',`<div class="toolbar">${button('اعتماد حساب UID','member-new','','primary')}${!isOwner()?button('بحث UID','member-lookup'):''}</div>`+ (isOwner()?table(['الموظف','UID','الدور','الفروع','الحالة','اجراء'],members.map(m=>[E(m.name||(m.id===actor.uid?'مالك النظام':m.id)),E(m.id),E(ROLE_NAMES[m.role]||m.role),E((m.branchIds||[]).join('، ')),badge(m.active),m.role==='owner'?'محمي':button('تعديل','member-edit',m.id)])):'<p>ادارة الموظفين ضمن فروعك باستخدام UID للبحث. لا يمكنك تعديل مدير فرع او مالك او منح صلاحية لا تملكها.</p>'));
  if(tab==='audit'){required(isOwner(),'غير مصرح');const logs=await list(query(col('audit'),orderBy('at','desc'),limit(100)));if(tab!=='audit')return;$('view').innerHTML=panel('اخر 100 عملية ادارية',table(['الوقت','المستخدم','النوع','الهدف','التفاصيل'],logs.map(a=>[E(a.at?.toDate?.().toLocaleString('ar-JO')||'—'),E(a.actor),E(a.kind),E(a.target),button('قبل / بعد','audit-details',a.id)])));window.auditCache=logs}
- if(tab==='migration'){$('view').innerHTML=panel('معاينة الترحيل والنسخ الاحتياطي',`<p>الترحيل ينسخ قاعدة النسخة التجريبية الى مجموعات V2 منفصلة في مساحة تجهيز غير نشطة، ولا يحذف او يعدل المصدر. لا يتم ربط العمليات التجارية بها آليا.</p><div class="actions">${button('فحص المصدر','inspect','','primary')}${button('نسخ المصدر JSON','backup','','secondary')}${button('ترحيل نسخة معزولة','migrate','','secondary')}</div><div id="migration-result" class="progress-status"></div>`);const runs=await list(query(col('imports'),orderBy('createdAt','desc'),limit(15)));if(tab!=='migration')return;$('view').insertAdjacentHTML('beforeend',panel('عمليات الترحيل',table(['المعرف','الحالة','البصمة','اجراء'],runs.map(r=>[E(r.id),E(r.status),E(r.sourceHash.slice(0,16)),r.status==='verified'?button('تحقق من النسخة','verify',r.id):'—']))))}
+ if(tab==='migration'){$('view').innerHTML=panel('معاينة الترحيل والنسخ الاحتياطي',`<p>الترحيل ينسخ قاعدة النسخة التجريبية الى مجموعات V2 منفصلة في مساحة تجهيز غير نشطة، ولا يحذف او يعدل المصدر. لا يتم ربط العمليات التجارية بها آليا.</p><div class="actions">${button('فحص المصدر','inspect','','primary')}${button('تنزيل نسخة مشفرة','backup','','secondary')+' <a href="foundation/backup.html" class="secondary">اختبار الاستعادة محليا</a>'}${button('ترحيل نسخة معزولة','migrate','','secondary')+button('استعادة مشفرة للتجهيز','restore','','secondary')}</div><div id="migration-result" class="progress-status"></div>`);const runs=await list(query(col('imports'),orderBy('createdAt','desc'),limit(15)));if(tab!=='migration')return;$('view').insertAdjacentHTML('beforeend',panel('عمليات الترحيل',table(['المعرف','الحالة','البصمة','اجراء'],runs.map(r=>[E(r.id),E(r.status),E(r.sourceHash.slice(0,16)),r.status==='verified'?button('تحقق من النسخة','verify',r.id):'—']))))}
 }
 async function getSource(){const snap=await getDocFromServer(doc(db,'demoWorkspaces','catchmobile'));required(snap.exists(),'لا توجد بيانات سحابية لترحيلها. اضف بيانات اختبار بالنسخة الحالية اولا.');return snap.data().state}
 function progress(msg){const el=$('migration-result');if(el)el.textContent=msg}
 async function inspect(){const source=await getSource(),map=normalize(source);prepared={source,map,hash:await digest(source)};progress('تم الفحص. البصمة: '+prepared.hash.slice(0,16)+' | عدد الاصناف: '+map.sourceCounts.products+' | الفواتير: '+map.sourceCounts.sales+' | قيمة المخزون: '+map.totals.inventoryValue.toFixed(3)+' JOD');return prepared}
-async function verifyRun(id,manifest){
- const collections={};for(const kind of V2_COLLECTIONS){const records=await list(col('imports',id,kind));collections[kind]=records.map(({id,...data})=>({id,data})).sort((a,b)=>a.id.localeCompare(b.id));required(collections[kind].length===manifest.counts[kind],'عدم تطابق عدد '+kind)}
- const hash=await digest(collections);return hash
-}
-async function migrate(){
+const loadStaged=(id,kind)=>getDocsFromServer(col('imports',id,kind)).then(s=>s.docs.map(d=>({id:d.id,data:d.data()})));
+async function verifyRun(id,manifest){return verifyStaged(manifest.counts,kind=>loadStaged(id,kind));}
+async function migrate(restored=null){
  required(isOwner(),'المالك فقط');required(branches.some(b=>b.id==='main'&&b.active),'انشئ فرعا فعالا بالرمز main اولا');
- const p=await inspect(),id=uid(),root=ref('imports',id);
- const sorted=Object.fromEntries(Object.entries(p.map.collections).map(([k,v])=>[k,[...v].sort((a,b)=>a.id.localeCompare(b.id))]));const expectedHash=await digest(sorted);
+ const generation=session,source=restored?.state??(await inspect()).source,id=uid(),root=ref('imports',id);
  required(confirm('سيتم انشاء نسخة تجهيز منفصلة دون المساس بالبيانات الحالية. هل تريد المتابعة؟'),'تم الالغاء');
- let b=writeBatch(db);b.set(root,{actor:actor.uid,status:'uploading',sourceHash:p.hash,counts:p.map.counts,sourceCounts:p.map.sourceCounts,totals:p.map.totals,createdAt:serverTimestamp()});await b.commit();
- try{
-   const records=Object.entries(sorted).flatMap(([kind,rows])=>rows.map(r=>({kind,...r})));
-   for(let i=0;i<records.length;i+=10){b=writeBatch(db);for(const r of records.slice(i,i+10))b.set(ref('imports',id,r.kind,r.id),r.data);await b.commit();progress('تم نسخ '+Math.min(i+10,records.length)+' من '+records.length+' سجل')}
-   const actualHash=await verifyRun(id,{counts:p.map.counts});required(actualHash===expectedHash,'البصمة غير متطابقة');required(await digest(await getSource())===p.hash,'تغير المصدر اثناء الترحيل. لم يتم اعتماد النسخة.');
-   b=writeBatch(db);b.update(root,{status:'verified',verifiedAt:serverTimestamp(),resultHash:actualHash});await b.commit();await render();progress('تم التحقق من النسخة '+id+' دون تعديل المصدر. لا يوجد تفعيل تلقائي.')
- }catch(e){b=writeBatch(db);b.update(root,{status:'failed',verifiedAt:serverTimestamp(),resultHash:''});await b.commit().catch(()=>{});throw e}
+ const finish=async(status,resultHash)=>{const b=writeBatch(db);b.update(root,{status,verifiedAt:serverTimestamp(),resultHash});await b.commit();};
+ await stageSnapshot(source,{
+  actor:actor.uid,currentSource:restored?null:getSource,
+  check:()=>required(session===generation&&isOwner(),'انتهت جلسة المالك'),
+  create:async doc=>{const b=writeBatch(db);b.set(root,{...doc,createdAt:serverTimestamp()});await b.commit();},
+  put:async rows=>{const b=writeBatch(db);for(const r of rows)b.set(ref('imports',id,r.kind,r.id),r.data);await b.commit();},
+  load:kind=>loadStaged(id,kind),seal:hash=>finish('verified',hash),fail:()=>finish('failed',''),
+  progress:(done,all)=>progress('تم نسخ '+done+' من '+all+' سجل')
+ });
+ await render();const message='تم التحقق من النسخة '+id+' دون تعديل المصدر. لا يوجد تفعيل تلقائي.';progress(message);return message;
 }
-function backup(data){const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='CatchMobile-private-backup-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
-document.addEventListener('click',async e=>{const t=e.target.closest('[data-tab]'),a=e.target.closest('[data-action]');if(!member?.active)return;try{if(t&&!t.disabled){tab=t.dataset.tab;await render()}if(a){const id=a.dataset.id;switch(a.dataset.action){case 'branch-new':branchForm();break;case 'branch-edit':branchForm(id);break;case 'member-new':memberForm();break;case 'member-edit':memberForm(members.find(m=>m.id===id));break;case 'member-lookup':{const id=prompt('Firebase Auth UID');if(id){const x=await getDocFromServer(memberRef(id));required(x.exists(),'الحساب غير موجود');memberForm({id:x.id,...x.data()})}break}case 'audit-details':{const x=window.auditCache.find(a=>a.id===id);edit('سجل قبل وبعد',`<pre>${E(JSON.stringify({before:x.before,after:x.after},null,2))}</pre>`,async()=>{});$('edit-save').textContent='اغلاق';break}case 'inspect':await inspect();break;case 'backup':backup(await getSource());break;case 'migrate':a.disabled=true;try{await migrate()}finally{a.disabled=false}break;case 'verify':{const m=await getDocFromServer(ref('imports',id));const hash=await verifyRun(id,m.data());required(hash===m.data().resultHash,'البصمة غير متطابقة');notice('تمت مطابقة بصمة النسخة المعزولة.','ok');break}}}}catch(err){notice(err.message,'error')}});
+function restoreForm(){
+ required(isOwner(),'المالك فقط');
+ edit('استعادة نسخة مشفرة الى التجهيز',`<p>ينشئ هذا الاختبار نسخة منفصلة غير نشطة. لا يحذف ولا يستبدل قاعدة التشغيل.</p><div class="fields"><label>الملف المشفر<input name="file" type="file" accept=".json,application/json" required></label><label>عبارة المرور<input name="phrase" type="password" autocomplete="off" maxlength="512" required></label></div>`,async data=>{
+  const file=data.get('file');required(file?.size>0&&file.size<=MAX_BACKUP_FILE_BYTES,'حدد ملف نسخة بحجم صالح');
+  const restored=await openBackup(JSON.parse(await file.text()),String(data.get('phrase')));
+  return migrate(restored);
+ });
+ $('edit-save').textContent='استعادة معزولة';
+}
+function backupForm(){
+ required(isOwner(),'المالك فقط');
+ edit('نسخة احتياطية مشفرة',`<p>احتفظ بالملف خارج GitHub. احفظ عبارة المرور بمكان منفصل؛ لا يمكن استرجاع الملف بدونها.</p><div class="fields"><label>عبارة مرور جديدة<input type="password" name="phrase" autocomplete="new-password" minlength="14" maxlength="512" required></label><label>تاكيد عبارة المرور<input type="password" name="confirm" autocomplete="new-password" minlength="14" maxlength="512" required></label></div>`,async data=>{
+   const phrase=String(data.get('phrase'));required(phrase.length>=14&&phrase===data.get('confirm'),'عبارتا المرور لا تتطابقان او اقل من 14 خانة');
+   const current=session,payload=await sealBackup(await getSource(),phrase);
+   required(current===session&&isOwner(),'انتهت جلسة المالك');
+   downloadBackup(payload,'CatchMobile-private-backup.cmx.json');return 'تم تنزيل النسخة المشفرة. اختبرها من رابط الاستعادة المحلية.';
+ });
+ $('edit-save').textContent='تشفير وتنزيل';
+}
+$('edit-dialog').addEventListener('close',()=>{$('edit-body').replaceChildren();});
+function clearWorkspace(){
+ member=null;branches=[];members=[];prepared=null;window.auditCache=[];
+ $('workspace').hidden=true;$('overview').replaceChildren();$('view').replaceChildren();
+ if($('edit-dialog').open)$('edit-dialog').close();
+}
+
+document.addEventListener('click',async e=>{const t=e.target.closest('[data-tab]'),a=e.target.closest('[data-action]');if(!member?.active)return;try{if(t&&!t.disabled){tab=t.dataset.tab;await render()}if(a){const id=a.dataset.id;switch(a.dataset.action){case 'branch-new':branchForm();break;case 'branch-edit':branchForm(id);break;case 'member-new':memberForm();break;case 'member-edit':memberForm(members.find(m=>m.id===id));break;case 'member-lookup':{const id=prompt('Firebase Auth UID');if(id){const x=await getDocFromServer(memberRef(id));required(x.exists(),'الحساب غير موجود');memberForm({id:x.id,...x.data()})}break}case 'audit-details':{const x=window.auditCache.find(a=>a.id===id);edit('سجل قبل وبعد',`<pre>${E(JSON.stringify({before:x.before,after:x.after},null,2))}</pre>`,async()=>{});$('edit-save').textContent='اغلاق';break}case 'inspect':await inspect();break;case 'backup':backupForm();break;case 'restore':restoreForm();break;case 'migrate':a.disabled=true;try{notice(await migrate(),'ok')}finally{a.disabled=false}break;case 'verify':{const m=await getDocFromServer(ref('imports',id));const hash=await verifyRun(id,m.data());required(hash===m.data().resultHash,'البصمة غير متطابقة');notice('تمت مطابقة بصمة النسخة المعزولة.','ok');break}}}}catch(err){notice(err.message,'error')}});
 $('login').onclick=()=>signInWithPopup(auth,provider).catch(e=>notice(e.message,'error'));$('logout').onclick=()=>signOut(auth);
-onAuthStateChanged(auth,async user=>{const current=++session;actor=user;member=null;$('workspace').hidden=true;$('logout').hidden=!user;$('login').hidden=!!user;$('identity').textContent=user?.email||'';if(!user){notice('سجل الدخول بحساب معتمد.');return}try{await refresh();if(current!==session)return;$('workspace').hidden=false;notice('اتصال Firebase - مساحة تجهيز المرحلة الاولى. العمليات الفعلية ما زالت في النظام التجريبي.','ok')}catch(e){notice('تعذر التفعيل. UID: '+user.uid+' | '+e.message,'error')}});
+onAuthStateChanged(auth,user=>{
+ const current=++session;watchMember?.();watchMember=null;actor=user;clearWorkspace();
+ $('logout').hidden=!user;$('login').hidden=!!user;$('identity').textContent=user?.email||'';
+ if(!user){notice('سجل الدخول بحساب معتمد.');return;}
+ notice('جاري التحقق من صلاحيات الحساب...');
+ watchMember=onSnapshot(memberRef(user.uid),{includeMetadataChanges:true},async snap=>{
+  if(current!==session)return;
+  if(snap.metadata.fromCache){clearWorkspace();notice('بانتظار التحقق من الحساب من Firebase.');return;}
+  if(!snap.exists()||snap.data()?.active!==true){clearWorkspace();notice('الحساب غير مفعل. UID: '+user.uid,'error');return;}
+  try{await refresh();if(current!==session||!member?.active)return;$('workspace').hidden=false;notice('تم التحقق من اتصال Firebase وصلاحيات الحساب. العمليات الفعلية ما زالت على النسخة التجريبية.','ok');}
+  catch(e){if(current!==session)return;clearWorkspace();notice('تعذر التفعيل. UID: '+user.uid+' | '+e.message,'error');}
+ },e=>{if(current!==session)return;clearWorkspace();notice('تعذر التحقق من صلاحيات الحساب: '+e.message,'error');});
+});

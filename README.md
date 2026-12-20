@@ -20,5 +20,5 @@ The single-document Firebase workspace is a bounded, transactional proof of conc
 ## Tests
 `node tests/logic.cjs` verifies selected business rules with a mocked DOM/storage; `tests/smoke.cjs` requires Playwright Chromium and a server on localhost:8765. Live Firebase behavior is unverified.
 
-## Phase 1 staging
+## Phase 1 contributor release
 See [foundation/PHASE1.md](foundation/PHASE1.md) for implementation, constraints, test commands, migration verification and deployment gate. The foundation page is foundation.html. Do not change the live data source until full V2 transactions and acceptance tests pass.

@@ -1,34 +1,30 @@
-# Phase 1 - Spark-safe foundation
+# CATCH / Phase 1 on Firebase Spark
 
-This branch does not deploy or migrate live data by itself. The existing owner-only demoWorkspaces/catchmobile remains unchanged. It is not a production cutover.
+Project: `catch-262b5`. No paid services, new billing, real-data test, or production cutover. Keep the current owner-only prototype untouched until an explicit transition.
 
-## Implemented on staging
-- Separate administrative page foundation.html: Google login, own-UID display for users not yet approved, 9 roles (existing owner is protected), selectable role-bounded permissions, memberships by branch, active flag.
-- Owner can add/edit branch metadata (central/independent pricing mode); non-owner sees assigned branches. Owner can add or disable staff by UID; scoped branch manager can maintain staff using their UID, cannot appoint a branch manager/owner or grant permissions they lack.
-- New branch/member mutations are atomic Firestore transactions paired with immutable administrative audit documents containing actual before/after, authenticated actor, target and server timestamp. Legacy audit remains separate; global administrative audit is owner-only.
-- Migration staging reads legacy, validates identifiers, nonnegative stock and serialized inventory, normalizes into entity collections including sensitive cost collections. For each immutable import run, writes source counts, source hash and totals, writes records in small batches, reads them back, checks normalized hash and unchanged source, then seals verification. It never activates the data or deletes the original. Failed or interrupted runs remain non-active. Manual JSON backup of legacy data is available. Backups contain private data; store securely outside public GitHub.
-- Firestore rules preserve current legacy access for owner only, enforce admin role/scope/capabilities, isolate imported snapshots to owner, deny direct v2 business writes until Phase 2 validated operational transactions are ready. Read rules for future branch collections are scope restricted and cost-sensitive fields are isolated.
+| Roadmap | Delivered in this change | Limits / launch gate |
+|---|---|---|
+| 1.1 Data and migration | Isolated, immutable import runs per attempt; split entity collections and separated sensitive cost documents; source hash, counts and totals; server read-back and verification; source is never overwritten. | Live business records still use the legacy owner-only document. Runtime Phase 2 transactions would be needed to serve V2 business data. |
+| 1.2 Identity | Google sign-in, owner-approved membership, disabling staff, re-checks when membership changes, Firestore enforcement on every read/write. | No app-wide mandatory MFA or Auth refresh-token revocation service; account MFA can be applied at Google account level. |
+| 1.3–1.4 Roles and permissions | Nine roles and per-capability grants limited by role; owner and area-scoped branch-manager delegation; deny-by-default access. | Operational posting actions are denied until their complete inventory/accounting transactions are implemented. |
+| 1.5 Branches | Branch management and scoped branch workspace, owner comparison of records, independent stock/cash reads, central or branch price list reads, stock and repair transfer requests. | Approving a request never moves inventory or a repair. No synthetic data is inserted into production and an empty V2 branch is shown as empty. |
+| 1.6 Audit | Paired member/branch changes with actual before/after, actor and server timestamp; immutable request decisions with creator, source/destination, decision-maker, timestamp and reasons. | Legacy operational audit remains the prototype, not an immutable accounting ledger. |
+| 1.7 Approvals | Discount, return, price and invoice-cancellation queues; separate request/review rights; no self-approval; decisions immutable; deletes and direct V2 business writes denied. | Approval records intent/decision only. Applying it to an invoice or price is a distinct Phase 2 transaction. |
+| 1.8 Backup | Manual encrypted export; local recovery drill; isolated Firestore restoration with checksum, counts and balance checks. | Managed automatic backups and retention are not enabled. Store backups privately and passphrases separately. No live restore or custom field-level encryption. |
 
-## Important limitations
-- Live business screens still operate on the owner-only legacy datastore. Distributed V2 operational transactions, real stock/repair transfers, per-branch POS/cash/financial reporting and independent pricing enforcement are not enabled. No cutover or destructive migration was done.
-- Detailed operational action permissions are defined as capabilities, but their enforcement on sales/repair/finance writes will be added with the actual V2 transaction workflows. Branch manager staff lookup is by UID, not a broad query; owner manages global membership. Auditors do not see the global staff/branch audit, which is owner-only.
-- Firebase Google authentication is enabled; application-level MFA and automatic cloud backup/restore are not enabled on Spark. Manual export plus migration readback verification are available; restoration into a production database still requires a controlled drill. User information in migration staging is not exposed to other members. No app-level encryption key management has been implemented.
-- Do not expose sensitive records by embedding cost fields in operational non-cost-readable documents; use the separated cost collections. Do not approve production use until Firebase emulator and live integration tests pass.
+## Use after reviewer has deployed the matching Rules
 
-## Test
-From repository root: node tests/foundation.mjs and node tests/logic.cjs.
-For actual rules evaluation, install test dependencies using cd tests && npm install, then from root run:
-    firebase emulators:exec --only firestore --project demo-catchmobile "node --test tests/firestore-rules.test.mjs"
+1. Use the existing Google owner in `foundation.html`. Keep the existing owner UID and membership; never grant owner from this application.
+2. Create an active branch `main`. A staff member opens admin, signs in with Google, then shares their UID privately. Assign roles, exact branch IDs and capabilities. For transfer approval a manager must scope **both** branches and have the transfer approval grant. For a branch request appoint a different eligible reviewer.
+3. Use `branches.html` for branch-specific read views and approval queues. Prices use `centralPrices` or branch `priceLists`. The comparison reports record counts, not consolidated financial balances.
+4. From admin → migration, export an encrypted copy using a unique passphrase of at least 14 characters. Run the browser-local restore first, then optionally restore into isolated Firestore staging, never directly into production records.
+5. Compare source counts, balances and hashes. A failed/partial run is never active or deleted automatically. Source and read-back fingerprints must match, and the live source must remain unchanged.
 
-Install Firebase CLI and a supported Java runtime first. Use only the demo project for tests. No paid resources needed to run emulator locally. Do not publish rules until these tests pass.
+## Verification and publication
 
-## Deploy and test safely
-1. Save a private JSON backup from the existing version. Confirm that no staff are using the legacy system.
-2. After emulator tests, review the diff of firestore.rules, then publish it in the same catch-262b5 database. Existing owner membership stays as-is. Rules keep legacy application functional.
-3. Publish the staging branch for an isolated review (or review locally). Open foundation.html; log in with the existing owner.
-4. Create branch main; optionally create more branches. Have a staff member sign in with Google and copy their UID. Approve by UID, select role and permitted branches, test access separately in a different browser.
-5. Open migration, inspect source, then make a staging copy. Compare counts/totals and hash. No live data is switched. Obtain owner approval and complete V2 operational logic before cutover.
-6. Test disabled accounts, branch isolation, cost visibility and append-only administrative audit. Do not publish real data in the public Git repository.
-
-## Backup policy
-On Spark use private manual exports until a managed backup plan is explicitly approved. If later moving to a billing-enabled plan, evaluate official scheduled Firestore backups and test restoration on a separate database. No billing, function deployment or backup schedule is activated here.
+- `node tests/foundation.mjs`
+- `node tests/logic.cjs`
+- `node --test tests/backup.test.mjs`
+- `npm ci --prefix tests` then `firebase emulators:exec --only firestore --project demo-catchmobile "node --test tests/firestore-rules.test.mjs"` using a disposable local emulator and Java 21.
+- Review the change and independently inspect the existing live rules. Back up privately before deployment. Publish only to `catch-262b5` in Firebase Console → Firestore → Rules, using this change's `firestore.rules`. Verify the owner can still open the legacy site and verify two isolated test accounts on different branches before authorizing any real data or cutover.
+- [Managed scheduled exports require Blaze](https://firebase.google.com/docs/firestore/solutions/schedule-export). App MFA requires the Firebase Authentication with Identity Platform setup described by the [Firebase web MFA guide](https://firebase.google.com/docs/auth/web/multi-factor). Neither was enabled here.

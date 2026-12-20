@@ -1,14 +1,14 @@
 export const ROLE_NAMES={owner:'المالك',branch_manager:'مدير الفرع',cashier:'كاشير',sales_rep:'مندوب المبيعات',technician:'فني الصيانة',warehouse_keeper:'امين المستودع',accountant:'المحاسب',purchasing_officer:'مسؤول المشتريات',auditor:'المدقق'};
-export const CAP_LABELS={'branch.read':'عرض الفرع','staff.manage':'ادارة الموظفين','sales.read':'عرض المبيعات','sales.write':'انشاء المبيعات','sales.approve':'اعتماد الخصومات والمرتجعات','inventory.read':'عرض المخزون','inventory.write':'حركة المخزون','transfer.request':'طلب تحويل','repair.read':'عرض الصيانة','repair.write':'تعديل الصيانة','purchase.read':'عرض المشتريات','purchase.write':'انشاء المشتريات','finance.read':'عرض الحسابات','finance.write':'تسجيل الحركات المالية','cost.read':'عرض التكلفة','profit.read':'عرض الارباح','audit.read':'قراءة السجل الرقابي','customer.read':'عرض العملاء','customer.write':'تعديل العملاء'};
+export const CAP_LABELS={'branch.read':'عرض الفرع','staff.manage':'ادارة الموظفين','sales.read':'عرض المبيعات','sales.write':'انشاء المبيعات','sales.approve':'اعتماد الخصومات والمرتجعات','inventory.read':'عرض المخزون','inventory.write':'حركة المخزون','transfer.request':'طلب تحويل','transfer.approve':'اعتماد طلب تحويل','sales.cancel.request':'طلب الغاء فاتورة','sales.cancel.approve':'اعتماد الغاء فاتورة','prices.request':'طلب تعديل سعر','prices.approve':'اعتماد تعديل سعر','repair.read':'عرض الصيانة','repair.write':'تعديل الصيانة','purchase.read':'عرض المشتريات','purchase.write':'انشاء المشتريات','finance.read':'عرض الحسابات','finance.write':'تسجيل الحركات المالية','cost.read':'عرض التكلفة','profit.read':'عرض الارباح','audit.read':'قراءة السجل الرقابي','customer.read':'عرض العملاء','customer.write':'تعديل العملاء'};
 export const ROLE_CAPS={
  owner:Object.keys(CAP_LABELS),
- branch_manager:['branch.read','staff.manage','sales.read','sales.write','sales.approve','inventory.read','inventory.write','transfer.request','repair.read','repair.write','purchase.read','finance.read','cost.read','profit.read','audit.read','customer.read','customer.write'],
- cashier:['branch.read','sales.read','sales.write','inventory.read','finance.write','customer.read','customer.write'],
+ branch_manager:['branch.read','staff.manage','sales.read','sales.write','sales.approve','inventory.read','inventory.write','transfer.request','transfer.approve','sales.cancel.request','sales.cancel.approve','prices.request','prices.approve','repair.read','repair.write','purchase.read','finance.read','cost.read','profit.read','audit.read','customer.read','customer.write'],
+ cashier:['branch.read','sales.read','sales.write','inventory.read','finance.write','sales.cancel.request','customer.read','customer.write'],
  sales_rep:['branch.read','sales.read','sales.write','inventory.read','customer.read','customer.write'],
  technician:['branch.read','repair.read','repair.write','inventory.read','customer.read'],
  warehouse_keeper:['branch.read','inventory.read','inventory.write','transfer.request'],
  accountant:['branch.read','sales.read','purchase.read','finance.read','finance.write','cost.read','profit.read','audit.read'],
- purchasing_officer:['branch.read','purchase.read','purchase.write','inventory.read','cost.read'],
+ purchasing_officer:['branch.read','purchase.read','purchase.write','inventory.read','cost.read','prices.request'],
  auditor:['branch.read','sales.read','repair.read','inventory.read','purchase.read','finance.read','cost.read','profit.read','audit.read']
 };
 export const STAFF_ROLES=Object.keys(ROLE_NAMES).filter(x=>x!=='owner');

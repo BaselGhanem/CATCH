@@ -7,17 +7,30 @@ service cloud.firestore {
     function owner() { return active() && me().role == 'owner'; }
     function cap(c) { return owner() || (active() && me().permissions is list && c in me().permissions); }
     function scope(b) { return owner() || (active() && me().branchIds is list && b in me().branchIds); }
-    function operationalScope(b) { return scope(b) && exists(/databases/$(database)/documents/erp/catchmobile/branches/$(b)) && get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)).data.active == true; }
+    function activeBranch(b) { return b is string && b.matches('^[A-Za-z0-9_-]{1,40}$') && exists(/databases/$(database)/documents/erp/catchmobile/branches/$(b)) && get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)).data.active == true; }
+    function operationalScope(b) { return scope(b) && activeBranch(b); }
+    function branchManager() { return active() && me().role == 'branch_manager'; }
+    function note(v) { return v is string && v.size() > 0 && v.size() <= 300; }
+    function refId(v) { return v is string && v.matches('^[A-Za-z0-9_.-]{1,128}$') && v != '.' && v != '..'; }
+    function opened(d) {
+      return d.actor == request.auth.uid && d.at == request.time && d.status == 'pending'
+        && d.decidedBy == null && d.decidedAt == null && d.decisionReason == null && note(d.reason);
+    }
+    function decided(previous, d, options) {
+      return previous.status == 'pending' && d.status in options
+        && d.decidedBy == request.auth.uid && d.decidedAt == request.time && note(d.decisionReason)
+        && d.diff(previous).affectedKeys().hasOnly(['status','decidedBy','decidedAt','decisionReason']);
+    }
     function manager() { return active() && me().role == 'branch_manager' && cap('staff.manage'); }
     function roles(role, grants) {
       return
-          (role == 'branch_manager' && grants.hasOnly(['branch.read', 'staff.manage', 'sales.read', 'sales.write', 'sales.approve', 'inventory.read', 'inventory.write', 'transfer.request', 'repair.read', 'repair.write', 'purchase.read', 'finance.read', 'cost.read', 'profit.read', 'audit.read', 'customer.read', 'customer.write'])) ||
-          (role == 'cashier' && grants.hasOnly(['branch.read', 'sales.read', 'sales.write', 'inventory.read', 'finance.write', 'customer.read', 'customer.write'])) ||
+          (role == 'branch_manager' && grants.hasOnly(['branch.read', 'staff.manage', 'sales.read', 'sales.write', 'sales.approve', 'inventory.read', 'inventory.write', 'transfer.request', 'transfer.approve', 'sales.cancel.request', 'sales.cancel.approve', 'prices.request', 'prices.approve', 'repair.read', 'repair.write', 'purchase.read', 'finance.read', 'cost.read', 'profit.read', 'audit.read', 'customer.read', 'customer.write'])) ||
+          (role == 'cashier' && grants.hasOnly(['branch.read', 'sales.read', 'sales.write', 'inventory.read', 'finance.write', 'sales.cancel.request', 'customer.read', 'customer.write'])) ||
           (role == 'sales_rep' && grants.hasOnly(['branch.read', 'sales.read', 'sales.write', 'inventory.read', 'customer.read', 'customer.write'])) ||
           (role == 'technician' && grants.hasOnly(['branch.read', 'repair.read', 'repair.write', 'inventory.read', 'customer.read'])) ||
           (role == 'warehouse_keeper' && grants.hasOnly(['branch.read', 'inventory.read', 'inventory.write', 'transfer.request'])) ||
           (role == 'accountant' && grants.hasOnly(['branch.read', 'sales.read', 'purchase.read', 'finance.read', 'finance.write', 'cost.read', 'profit.read', 'audit.read'])) ||
-          (role == 'purchasing_officer' && grants.hasOnly(['branch.read', 'purchase.read', 'purchase.write', 'inventory.read', 'cost.read'])) ||
+          (role == 'purchasing_officer' && grants.hasOnly(['branch.read', 'purchase.read', 'purchase.write', 'inventory.read', 'cost.read', 'prices.request'])) ||
           (role == 'auditor' && grants.hasOnly(['branch.read', 'sales.read', 'repair.read', 'inventory.read', 'purchase.read', 'finance.read', 'cost.read', 'profit.read', 'audit.read']))
       ;
     }
@@ -114,16 +127,73 @@ service cloud.firestore {
         allow update, delete: if false;
       }
     }
+    // Requests record intent and a single terminal decision; they never post stock or change prices/invoices.
+    function transferView(d) {
+      return owner() || (active() && (cap('transfer.request') || cap('transfer.approve'))
+        && (scope(d.from) || scope(d.to)));
+    }
+    function transferApprove(d) {
+      return owner() || (branchManager() && cap('transfer.approve') && scope(d.from) && scope(d.to));
+    }
+    function transferSource(d) {
+      return (d.kind == 'stock' && exists(/databases/$(database)/documents/erp/catchmobile/branches/$(d.from)/inventory/$(d.itemId)))
+        || (d.kind == 'repair' && d.quantity == 1 && exists(/databases/$(database)/documents/erp/catchmobile/branches/$(d.from)/repairs/$(d.itemId)));
+    }
+    match /erp/catchmobile/transfers/{id} {
+      allow read: if transferView(resource.data);
+      allow create: if active() && cap('transfer.request')
+        && request.resource.data.keys().hasOnly(['from','to','kind','itemId','quantity','reason','actor','at','status','decidedBy','decidedAt','decisionReason'])
+        && opened(request.resource.data)
+        && operationalScope(request.resource.data.from) && activeBranch(request.resource.data.to)
+        && request.resource.data.from != request.resource.data.to && refId(request.resource.data.itemId)
+        && request.resource.data.quantity is int && request.resource.data.quantity > 0 && request.resource.data.quantity <= 100000
+        && transferSource(request.resource.data);
+      allow update: if active() && decided(resource.data,request.resource.data,['approved','cancelled'])
+        && ((request.resource.data.status == 'approved' && transferApprove(resource.data)
+          && request.auth.uid != resource.data.actor && activeBranch(resource.data.from) && activeBranch(resource.data.to))
+          || (request.resource.data.status == 'cancelled' && (transferApprove(resource.data)
+            || (request.auth.uid == resource.data.actor && scope(resource.data.from) && cap('transfer.request')))));
+      allow delete: if false;
+    }
+    function requestCap(k) {
+      return ((k in ['discount','return']) && cap('sales.write'))
+        || (k == 'price' && cap('prices.request'))
+        || (k == 'invoice_cancel' && cap('sales.cancel.request'));
+    }
+    function approvalCap(k) {
+      return ((k in ['discount','return']) && cap('sales.approve'))
+        || (k == 'price' && cap('prices.approve'))
+        || (k == 'invoice_cancel' && cap('sales.cancel.approve'));
+    }
+    function approvalReviewer() {
+      return owner() || (branchManager() && (cap('sales.approve') || cap('prices.approve') || cap('sales.cancel.approve')));
+    }
+    match /erp/catchmobile/branches/{branchId}/approvals/{id} {
+      allow read: if active() && scope(branchId) && (approvalReviewer() || request.auth.uid == resource.data.actor);
+      allow create: if active() && operationalScope(branchId)
+        && request.resource.data.keys().hasOnly(['kind','reference','reason','actor','at','status','decidedBy','decidedAt','decisionReason'])
+        && opened(request.resource.data) && requestCap(request.resource.data.kind)
+        && refId(request.resource.data.reference);
+      allow update: if active() && scope(branchId) && decided(resource.data,request.resource.data,['approved','rejected','cancelled'])
+        && ((request.resource.data.status in ['approved','rejected'] && operationalScope(branchId)
+          && (owner() || branchManager()) && approvalCap(resource.data.kind) && request.auth.uid != resource.data.actor)
+          || (request.resource.data.status == 'cancelled' && (owner() || request.auth.uid == resource.data.actor)));
+      allow delete: if false;
+    }
+    match /erp/catchmobile/centralPrices/{id} {
+      allow read: if cap('inventory.read');
+      allow write: if false;
+    }
     // Live v2 branch data is deny-write until validated transactional workflows are built.
     match /erp/catchmobile/branches/{branchId}/{kind}/{recordId} {
       allow read: if operationalScope(branchId) && (
-        (kind in ['catalog','inventory','devices','movements'] && cap('inventory.read')) ||
+        (kind in ['catalog','inventory','devices','movements','priceLists'] && cap('inventory.read')) ||
         (kind in ['costs','saleCosts','repairCosts'] && cap('cost.read')) ||
         (kind == 'sales' && cap('sales.read')) ||
         (kind == 'repairs' && cap('repair.read')) ||
         (kind in ['customers','warranties'] && cap('customer.read')) ||
         (kind in ['suppliers','purchases'] && cap('purchase.read') && cap('cost.read')) ||
-        (kind in ['expenses','payments'] && cap('finance.read')) ||
+        (kind in ['expenses','payments','cashBalances'] && cap('finance.read')) ||
         (kind == 'returns' && cap('finance.read') && cap('cost.read')) ||
         (kind == 'audit' && cap('audit.read'))
       );
