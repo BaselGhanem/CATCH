@@ -28,15 +28,23 @@ let user=null,ctx=null,state=null,pending=null,confirmedMissing=false,canDiscard
 function status(text,error=false){$('status').textContent=text;$('status').dataset.error=error;}
 function parseAmount(raw){const s=raw.trim().replace(/[٠-٩]/g,x=>'٠١٢٣٤٥٦٧٨٩'.indexOf(x)).replace(/[۰-۹]/g,x=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(x)).replace('٫','.');if(!s)return 0;if(!/^\d{1,5}(?:\.\d{0,3})?$/.test(s))return NaN;const [w,f='']=s.split('.');return Number(w)*1000+Number(f.padEnd(3,'0'));}
 function line(label,value){const a=el('div');a.className='totals-line';a.append(el('dt',label),el('dd',value));return a;}
+const ids=['cable','phone'],qtyInput=k=>$(k+'-qty');
 function purchase(){
- const stockId=$('item').value,qty=$('qty').valueAsNumber;
+ const cable=qtyInput('cable').valueAsNumber,phone=qtyInput('phone').valueAsNumber;
  const amounts=Object.fromEntries(methods.map(k=>[k,parseAmount($(k).value)]));
- return {stockId,qty,...amounts};
+ if(cable>0&&phone>0)return {kind:'basket',cable,phone,...amounts};
+ const stockId=cable>0?'cable':phone>0?'phone':'';
+ return {stockId,qty:stockId==='cable'?cable:phone,...amounts};
 }
+function receiptLines(r){return r.kind==='basket'
+ ?ids.map(k=>({stockId:k,qty:r[k],price:r[k+'Price']}))
+ :[{stockId:r.stockId,qty:r.qty,price:r.unitPrice}];}
 function totals(){
- const d=purchase(),s=state?.items.find(p=>p.id===d.stockId),validQty=s&&Number.isSafeInteger(d.qty)&&d.qty>0&&d.qty<=s.qty;
- const sum=d.cash+d.card+d.cliq,t=validQty?d.qty*s.price:NaN;
- $('imei').hidden=d.stockId!=='phone';$('qty').max=s?.qty||1;
+ const d=purchase(),q=ids.map(k=>qtyInput(k).valueAsNumber);
+ const stocks=ids.map(k=>state?.items.find(p=>p.id===k));
+ const validQty=q.some(n=>n>0)&&q.every((n,i)=>Number.isInteger(n)&&n>=0&&n<=(stocks[i]?.qty??0));
+ const sum=d.cash+d.card+d.cliq,t=validQty?q.reduce((n,x,i)=>n+x*(stocks[i]?.price??0),0):NaN;
+ $('imei').hidden=q[1]!==1;
  for(const k of methods)$(k).setAttribute('aria-invalid',String(!Number.isFinite(d[k])));
  $('totals').replaceChildren(line('الاجمالي',Number.isFinite(t)?money(t):'—'),line('المدفوع',Number.isFinite(sum)?money(sum):'—'),line('الفرق',Number.isFinite(t-sum)?money(t-sum):'—'));
  $('post').disabled=busy||!!pending||!validQty||!Number.isFinite(sum)||sum!==t;
@@ -49,10 +57,12 @@ function render(){
  $('branch-status').textContent=(state.branch?.name||ctx.branchId)+' | '+(state.register?'آخر رقم فاتورة: '+state.register.seq:'السجل لم يجهز');
  $('stock').replaceChildren(...state.items.map(x=>{const row=el('div');row.className='queue-row';row.append(el('strong',names[x.id]),el('span','متاح '+x.qty+' | '+money(x.price)));return row;}));
  $('seed').hidden=state.ready||!state.owner;$('seed').disabled=busy||!!pending;$('reload').disabled=busy;$('refresh-report').disabled=busy;
- const previous=$('item').value;
- $('item').replaceChildren(...state.items.map(x=>{const o=new Option(names[x.id]+' - متاح '+x.qty,x.id);o.disabled=x.qty===0;return o;}));
- if(state.items.some(s=>s.id===previous&&s.qty>0))$('item').value=previous;
- else $('item').value=state.items.find(s=>s.qty>0)?.id||'';
+ for(const k of ids){
+  const field=qtyInput(k),qty=state.items.find(x=>x.id===k)?.qty??0;
+  field.max=qty;
+  if(!qty)field.value='0';
+  field.disabled=busy||!qty;
+ }
  $('sale').hidden=!state.ready||!!pending;
  $('pending').hidden=!pending;$('pending-number').textContent=pending?.id||'';
  $('check').disabled=busy;$('retry').disabled=busy||!confirmedMissing;$('discard').hidden=!canDiscard;$('discard').disabled=busy;
@@ -71,7 +81,7 @@ async function refreshReport(){
   open.type='button';open.title='فتح الوصل';open.setAttribute('aria-label','فتح الوصل التجريبي رقم '+r.number);
   open.onclick=()=>{if(ctx!==here)return;showReceipt(r,true);};
   number.append(open);tr.append(number);
-  for(const v of [names[r.stockId]||r.stockId,r.qty,money(r.total),...methods.map(k=>money(r[k]))])tr.append(el('td',v));
+  for(const v of [receiptLines(r).map(l=>names[l.stockId]||l.stockId).join(' + '),receiptLines(r).reduce((n,l)=>n+l.qty,0),money(r.total),...methods.map(k=>money(r[k]))])tr.append(el('td',v));
   tbody.append(tr);
  }
  table.append(thead,tbody);wrap.append(table);area.replaceChildren(dl,wrap);
@@ -82,16 +92,18 @@ function showReceipt(s,focus=false){
  title.tabIndex=-1;
  dl.append(line('الفرع',state?.branch?.name||ctx.branchId),line('رمز الفرع',ctx.branchId));
  if(typeof s.at?.toDate==='function')dl.append(line('وقت التسجيل',receiptTime.format(s.at.toDate())));
- dl.append(line('الصنف',names[s.stockId]||s.stockId),line('الكمية',String(s.qty)));
- if(s.stockId==='phone')dl.append(line('الجهاز','DEMO-IMEI-01'));
- dl.append(line('سعر الوحدة',money(s.unitPrice)),line('الاجمالي',money(s.total)));
+ for(const l of receiptLines(s)){
+  dl.append(line('الصنف',names[l.stockId]||l.stockId),line('الكمية',String(l.qty)),line('سعر الوحدة',money(l.price)));
+  if(l.stockId==='phone')dl.append(line('الجهاز','DEMO-IMEI-01'));
+ }
+ dl.append(line('الاجمالي',money(s.total)));
  methods.forEach((k,i)=>dl.append(line(labels[i],money(s[k]))));
  const actions=el('div'),print=el('button','طباعة او حفظ PDF');actions.className='actions';
  print.type='button';print.onclick=printReceipt;actions.append(print);
  $('receipt').replaceChildren(title,el('p','CATCH | وصل تجريبي، ليس فاتورة ضريبية'),dl,actions);$('receipt').hidden=false;
  if(focus){$('receipt').scrollIntoView({block:'nearest'});title.focus({preventScroll:true});}
 }
-function clearForm(){for(const k of methods)$(k).value='0';$('qty').value='1';}
+function clearForm(){for(const k of methods)$(k).value='0';for(const k of ids)qtyInput(k).value='0';}
 function finish(record){persist(null);clearForm();showReceipt(record);render();status('تم التحقق من الوصل: '+record.number);}
 async function doCheck(){
  const old=await ctx.api.lookup(pending.id);
@@ -118,6 +130,5 @@ $('sale').onsubmit=e=>{e.preventDefault();if(!busy&&!pending&&!$('post').disable
 $('check').onclick=()=>work(doCheck);
 $('retry').onclick=()=>{if(confirmedMissing)work(async()=>{confirmedMissing=false;await send();});};
 $('discard').onclick=()=>{if(canDiscard)work(async()=>{const record=await ctx.api.lookup(pending.id);if(record){await doCheck();return;}persist(null);await reload();status('العملية السابقة مرفوضة ولم تسجل. يمكنك تعديل السلة.');});};
-$('qty').oninput=totals;for(const k of methods)$(k).oninput=totals;
-$('item').onchange=()=>{$('qty').value=1;totals();};
+for(const k of ids)qtyInput(k).oninput=totals;for(const k of methods)$(k).oninput=totals;
 onAuthStateChanged(auth,account=>{user=account;ctx=null;state=null;pending=null;$('workspace').hidden=true;$('receipt').hidden=true;$('branch-form').hidden=!account;$('login').hidden=!!account;$('logout').hidden=!account;status(account?'اختر الفرع التجريبي.':'سجل الدخول عبر Google بحساب مصرح.');});

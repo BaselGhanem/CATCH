@@ -204,8 +204,15 @@ service cloud.firestore {
       return b.matches('^pos-test-[a-z0-9-]{1,24}$') && operationalScope(b);
     }
     function pilotClerk(b) {
-      return pilotBranch(b) && (owner() ||
-        (active() && me().role == 'cashier' && cap('branch.read') && cap('sales.write') && cap('finance.write')));
+      let m = me();
+      return m.active == true && (m.role == 'owner' ||
+        (m.role == 'cashier' && m.branchIds is list && b in m.branchIds &&
+         m.permissions is list && m.permissions.hasAll(['branch.read','sales.write','finance.write'])));
+    }
+    function pilotOpen(b) {
+      return signed() && b.matches('^pos-test-[a-z0-9-]{1,24}$')
+        && get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)).data.active == true
+        && pilotClerk(b);
     }
     function pilotRegister(b) {
       return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/posPilotRegister/sandbox;
@@ -229,11 +236,38 @@ service cloud.firestore {
         && d.number == beforeRegister.seq + 1
         && afterRegister.seq == d.number && afterRegister.lastId == id;
     }
+    function pilotBasketLine(b,id,sku,qty,price) {
+      let p = pilotStock(b,sku);
+      let before = get(p).data;
+      let after = getAfter(p).data;
+      return before.price == price && before.qty >= qty
+        && after.qty == before.qty - qty && after.lastId == id;
+    }
+    function pilotBasket(b,id,d) {
+      let p = pilotRegister(b);
+      let before = get(p).data;
+      let after = getAfter(p).data;
+      return d.keys().hasOnly(['kind','cable','phone','cablePrice','phonePrice','total','cash','card','cliq','number','actor','at'])
+        && d.kind == 'basket'
+        && d.cable is int && d.cable >= 1 && d.cable <= 12 && d.phone is int && d.phone == 1
+        && d.cablePrice is int && d.phonePrice is int
+        && d.total is int && d.total == d.cable * d.cablePrice + d.phone * d.phonePrice
+        && pilotMoney(d.cash) && pilotMoney(d.card) && pilotMoney(d.cliq)
+        && d.total == d.cash + d.card + d.cliq
+        && d.actor == request.auth.uid && d.at == request.time
+        && d.number is int && d.number == before.seq + 1 && after.seq == d.number && after.lastId == id
+        && pilotBasketLine(b,id,'cable',d.cable,d.cablePrice)
+        && pilotBasketLine(b,id,'phone',d.phone,d.phonePrice);
+    }
+    function pilotDeduction(b,id,sku,delta) {
+      let d = getAfter(pilotReceipt(b,id)).data;
+      return d.get('kind','single') == 'basket' ? d[sku] == delta : d.stockId == sku && d.qty == delta;
+    }
     match /erp/catchmobile/branches/{branchId}/posPilotRegister/sandbox {
-      allow get: if pilotClerk(branchId);
+      allow get: if pilotOpen(branchId);
       allow create: if owner() && pilotBranch(branchId)
         && request.resource.data == {'seq': 0, 'lastId': ''};
-      allow update: if pilotClerk(branchId)
+      allow update: if pilotOpen(branchId)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seq','lastId'])
         && request.resource.data.seq is int && request.resource.data.seq == resource.data.seq + 1
         && request.resource.data.seq <= 999999 && refId(request.resource.data.lastId)
@@ -242,24 +276,25 @@ service cloud.firestore {
       allow delete: if false;
     }
     match /erp/catchmobile/branches/{branchId}/posPilotStock/{stockId} {
-      allow get, list: if pilotClerk(branchId);
+      allow get, list: if pilotOpen(branchId);
       allow create: if owner() && pilotBranch(branchId) &&
         ((stockId == 'cable' && request.resource.data == {'qty': 12,'price':3500,'lastId':''}) ||
          (stockId == 'phone' && request.resource.data == {'qty': 1,'price':125000,'lastId':''}));
-      allow update: if pilotClerk(branchId) && stockId in ['cable','phone']
+      allow update: if pilotOpen(branchId) && stockId in ['cable','phone']
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qty','lastId'])
         && request.resource.data.qty is int && request.resource.data.qty >= 0
         && request.resource.data.qty < resource.data.qty && refId(request.resource.data.lastId)
         && !exists(pilotReceipt(branchId,request.resource.data.lastId))
-        && getAfter(pilotReceipt(branchId,request.resource.data.lastId)).data.stockId == stockId
-        && getAfter(pilotReceipt(branchId,request.resource.data.lastId)).data.qty == resource.data.qty - request.resource.data.qty;
+        && pilotDeduction(branchId,request.resource.data.lastId,stockId,resource.data.qty - request.resource.data.qty);
       allow delete: if false;
     }
     match /erp/catchmobile/branches/{branchId}/posPilotReceipts/{receiptId} {
-      allow get: if pilotClerk(branchId);
-      allow list: if pilotClerk(branchId) && request.query.limit <= 25;
-      allow create: if pilotClerk(branchId) && refId(receiptId)
-        && request.resource.data.keys().hasOnly(['stockId','qty','unitPrice','total','cash','card','cliq','number','actor','at'])
+      allow get: if pilotOpen(branchId);
+      allow list: if pilotOpen(branchId) && request.query.limit <= 25;
+      allow create: if pilotOpen(branchId) && refId(receiptId)
+        && (request.resource.data.get('kind','single') == 'basket'
+          ? pilotBasket(branchId,receiptId,request.resource.data)
+          : (request.resource.data.keys().hasOnly(['stockId','qty','unitPrice','total','cash','card','cliq','number','actor','at'])
         && request.resource.data.stockId in ['cable','phone']
         && request.resource.data.qty is int && request.resource.data.qty in [1,2,3,4,5,6,7,8,9,10,11,12]
         && request.resource.data.unitPrice is int && request.resource.data.total is int
@@ -268,7 +303,7 @@ service cloud.firestore {
         && request.resource.data.total == request.resource.data.cash + request.resource.data.card + request.resource.data.cliq
         && request.resource.data.number is int && request.resource.data.number > 0
         && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time
-        && pilotSaleMatches(branchId,receiptId,request.resource.data);
+        && pilotSaleMatches(branchId,receiptId,request.resource.data)));
       allow update, delete: if false;
     }
 

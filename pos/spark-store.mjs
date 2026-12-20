@@ -6,6 +6,11 @@ const fail=message=>{throw Error(message);};
 const goodMoney=x=>Number.isSafeInteger(x)&&x>=0&&x<=10000000;
 export function validateCheckout(input){
  const {stockId,qty,cash,card,cliq}=input??{};
+ if(input?.kind==='basket'){
+  const {cable,phone}=input;
+  if(!Number.isInteger(cable)||cable<1||cable>12||phone!==1||![cash,card,cliq].every(goodMoney))fail('راجع كميات السلة والدفعات.');
+  return {kind:'basket',cable,phone,cash,card,cliq};
+ }
  if(!hasItem(stockId)||!Number.isSafeInteger(qty)||qty<1||qty>(stockId==='phone'?1:12)||![cash,card,cliq].every(goodMoney))fail('راجع الصنف والكمية والدفعات.');
  return {stockId,qty,cash,card,cliq};
 }
@@ -39,20 +44,29 @@ export function openSparkRegister({db,sdk,branchId,uid}){
  async function post(id,input){
   requireId(id);const payload=validateCheckout(input);
   return runTransaction(db,async tx=>{
-   const receiptRef=receipt(id),stockRef=stock(payload.stockId),old=await tx.get(receiptRef);
+   const receiptRef=receipt(id),old=await tx.get(receiptRef);
    if(old.exists()){
     const prior=old.data();if(prior.actor!==uid||Object.entries(payload).some(([k,v])=>prior[k]!==v))fail('هذا المعرف مسجل بمعاملة مختلفة.');
     return response(old);
    }
-   const [r,s]=await Promise.all([tx.get(reg),tx.get(stockRef)]);
-   if(!r.exists()||!s.exists())fail('جهز السجل والمخزون التجريبيين اولا.');
-   const {qty,price}=s.data(),seq=r.data().seq;
-   if(!Number.isSafeInteger(qty)||qty<payload.qty)fail('الكمية غير متاحة.');
-   if(!Number.isSafeInteger(seq)||seq<0||!Number.isSafeInteger(seq+1)||price!==PILOT_ITEMS[payload.stockId].price)fail('بيانات السجل لا تطابق اعدادات التجربة.');
-   const total=payload.qty*price,number=seq+1;
+   const ids=payload.kind==='basket'?['cable','phone']:[payload.stockId];
+   const [r,...rows]=await Promise.all([tx.get(reg),...ids.map(k=>tx.get(stock(k)))]);
+   if(!r.exists()||rows.some(s=>!s.exists()))fail('جهز السجل والمخزون التجريبيين اولا.');
+   const seq=r.data().seq;
+   if(!Number.isSafeInteger(seq)||seq<0||seq>=999999)fail('بيانات السجل لا تطابق اعدادات التجربة.');
+   const lines=rows.map((s,i)=>{
+    const key=ids[i],amount=payload.kind==='basket'?payload[key]:payload.qty,{qty,price}=s.data();
+    if(!Number.isSafeInteger(qty)||qty<amount)fail('الكمية غير متاحة.');
+    if(price!==PILOT_ITEMS[key].price)fail('بيانات السجل لا تطابق اعدادات التجربة.');
+    return {key,qty,price,amount};
+   });
+   const total=lines.reduce((n,l)=>n+l.amount*l.price,0),number=seq+1;
    if(payload.cash+payload.card+payload.cliq!==total)fail('مجموع الدفعات يجب ان يساوي الاجمالي.');
-   const record={...payload,unitPrice:price,total,number,actor:uid,at:serverTimestamp()};
-   tx.update(reg,{seq:number,lastId:id});tx.update(stockRef,{qty:qty-payload.qty,lastId:id});tx.set(receiptRef,record);
+   const pricing=payload.kind==='basket'?{cablePrice:lines[0].price,phonePrice:lines[1].price}:{unitPrice:lines[0].price};
+   const record={...payload,...pricing,total,number,actor:uid,at:serverTimestamp()};
+   tx.update(reg,{seq:number,lastId:id});
+   for(const l of lines)tx.update(stock(l.key),{qty:l.qty-l.amount,lastId:id});
+   tx.set(receiptRef,record);
    return {id,...record,at:null};
   });
  }
