@@ -1219,47 +1219,7 @@ service cloud.firestore {
     }
     match /erp/catchmobile/branches/{branchId}/openingRecords/{sku} {
       allow get, list: if owner();
-      allow create: if owner() && openingConfig(branchId) && sku.matches('^[A-Z0-9_-]{1,70}
-        && request.resource.data.keys().hasOnly(['name','barcode','qty','sellFils','costFils','taxBps','actor','at'])
-        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 120
-        && request.resource.data.barcode is string && request.resource.data.barcode.size() <= 40
-        && request.resource.data.qty is int && request.resource.data.qty >= 0 && request.resource.data.qty <= 99999
-        && sparkMoney(request.resource.data.sellFils) && sparkMoney(request.resource.data.costFils)
-        && request.resource.data.sellFils > 0 && request.resource.data.sellFils >= request.resource.data.costFils
-        && request.resource.data.taxBps is int && request.resource.data.taxBps >= 0 && request.resource.data.taxBps <= 10000
-        && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time
-        && openingPairs(branchId,sku,request.resource.data);
-      allow update, delete: if false;
-    }
-    function openingChild(b,sku,kind,d) {
-      let o = getAfter(openingDoc(b,sku)).data;
-      return openingLink(b,sku,o) && (
-        (kind == 'catalog' && d == {'productId':sku,'sku':sku,'name':o.name,'barcode':o.barcode,'trackSerial':false,'active':true,'openedAt':request.time}) ||
-        (kind == 'inventory' && d == {'productId':sku,'qty':o.qty,'costVersion':sku,'openedAt':request.time}) ||
-        (kind == 'priceLists' && d == {'productId':sku,'sellFils':o.sellFils,'taxBps':o.taxBps,'active':true,'openedAt':request.time}) ||
-        (kind == 'costVersions' && d == {'productId':sku,'costFils':o.costFils,'openedAt':request.time})
-      );
-    }
-    match /erp/catchmobile/branches/{branchId}/{openKind}/{sku} {
-      allow create: if signed() && openKind in ['catalog','inventory','priceLists','costVersions']
-        && refId(sku) && openingChild(branchId,sku,openKind,request.resource.data);
-    }
-    function posSwitch(b,n) {
-      return owner() && sparkRealBranch(b) && activeBranch(b) && n.updatedBy == request.auth.uid
-        && n.updatedAt == request.time && n.enabled is bool && refId(n.openingSku)
-        && exists(openingDoc(b,n.openingSku));
-    }
-    match /erp/catchmobile/branches/{branchId}/settings/pos {
-      allow create: if request.resource.data.keys().hasOnly(['enabled','openingSku','updatedBy','updatedAt'])
-        && posSwitch(branchId,request.resource.data);
-      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['enabled','openingSku','updatedBy','updatedAt'])
-        && posSwitch(branchId,request.resource.data);
-    }
-
-    match /{document=**} { allow read, write: if false; }
-  }
-}
-)
+      allow create: if owner() && openingConfig(branchId) && sku.matches('^[A-Z0-9_-]{1,70}$')
         && request.resource.data.keys().hasOnly(['name','barcode','qty','sellFils','costFils','taxBps','actor','at'])
         && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 120
         && request.resource.data.barcode is string && request.resource.data.barcode.size() <= 40
