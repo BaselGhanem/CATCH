@@ -1,3 +1,4 @@
+import {mountLifecycle} from './lifecycle.mjs';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import * as fs from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
@@ -43,6 +44,28 @@ async function fetchIntakes(c){
  $('intake-list').replaceChildren(...(res.empty?[el('p','لا توجد استلامات مسجلة.')]:res.docs.map(x=>{
   const d=x.data(),r=row(d.model,[d.issue,'رقم الاستلام: '+x.id,'مرجع العميل: '+d.customerRef,'مستلم | '+time(d.at)]);
   if(c.write){const b=el('button','استخدم مرجع الاستلام');b.type='button';b.onclick=()=>selectRef(x.id);r.append(b);}
+  const panel=el('div');r.append(panel);
+  mountLifecycle({container:panel,fs,db,branch:c.branch,intakeId:x.id,uid:c.uid,write:c.write,lead:c.review,isCurrent:()=>ctx===c});
+  if(c.review&&c.write){
+   const quote=el('form');
+   const uid=el('input'),amount=el('input'),days=el('input');
+   const fields=[[uid,'UID العميل المحقق مسبقا'],[amount,'التقدير بالدينار'],[days,'الصلاحية بالايام']];
+   uid.required=true;amount.required=true;amount.type='number';amount.step='0.001';amount.min='0';days.type='number';days.min='1';days.max='29';days.value='7';days.required=true;
+   for(const [field,label] of fields){const wrapper=el('label',label);wrapper.append(field);quote.append(wrapper);}
+   quote.append(el('button','احفظ عرض الصيانة'));
+   quote.onsubmit=e=>{e.preventDefault();work(async()=>{
+    use(c);const customerUid=ref(uid.value.trim()),raw=amount.valueAsNumber,totalMills=Math.round(raw*1000),ttl=days.valueAsNumber;
+    if(!Number.isSafeInteger(totalMills)||totalMills<0||totalMills>1e9||Math.abs(raw*1000-totalMills)>1e-5||!Number.isInteger(ttl)||ttl<1||ttl>29)throw Error('راجع المبلغ ومدة الصلاحية.');
+    const id=crypto.randomUUID(),base=['erp','catchmobile','branches',c.branch], now=fs.serverTimestamp();
+    const expiry=fs.Timestamp.fromMillis(Date.now()+ttl*86400000),revision=1;
+    const batch=fs.writeBatch(db);
+    batch.set(fs.doc(db,...base,'repairLifecycleQuotes',id),{intakeId:x.id,customerUid,status:'pending',totalMills,revision,issuedAt:now,expiresAt:expiry,issuedBy:c.uid});
+    batch.set(fs.doc(db,...base,'portalUsers',customerUid,'repairStatus',id),{kind:'repair_quote',intakeId:x.id,status:'pending',totalMills,revision,issuedAt:now,expiresAt:expiry});
+    await batch.commit();use(c);
+    const link=el('a','رابط عرض السعر للعميل');link.href='./quote.html?branch='+encodeURIComponent(c.branch)+'&quote='+encodeURIComponent(id);
+    r.append(el('p','معرف التقدير لدورة الصيانة: '+id),link);
+   });};r.append(quote);
+  }
   return r;
  })));
 }

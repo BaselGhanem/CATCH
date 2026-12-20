@@ -1,6 +1,8 @@
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import {getFirestore,doc,collection,query,where,limit,getDocFromServer,getDocsFromServer,serverTimestamp,runTransaction} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
+import * as receiveSdk from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
+import {openReceiving} from './receiving.mjs';
 const config={apiKey:'AIzaSyAkLxyX9UOCk7AwwMdGiZ8ITiR_rKrFfmA',authDomain:'catch-262b5.firebaseapp.com',projectId:'catch-262b5',storageBucket:'catch-262b5.firebasestorage.app',messagingSenderId:'596446097181',appId:'1:596446097181:web:d54fac69ddafa0d9273bf4'};
 const app=initializeApp(config), db=getFirestore(app), auth=getAuth(app);
 const kinds={purchase_order:'امر شراء',purchase_receive:'استلام كامل او جزئي',purchase_return:'مرتجع شراء',supplier_quote:'عرض مورد',supplier_payment:'دفعة مورد'};
@@ -41,8 +43,21 @@ function draftRow(c,d){
  }
  return r;
 }
+function receiving(c){return openReceiving({db,sdk:receiveSdk,branch:c.branch,uid:c.uid});}
 function requestRow(c,d){
  const r=row(),v=d.data();r.append(el('strong',kinds[v.kind]+' | '+states[v.status]),el('span',v.reference),el('p',v.reason));
+ r.append(el('small','معرف الطلب: '+d.id));
+ if(['purchase_order','purchase_receive'].includes(v.kind)){
+  const detail=el('p');
+  r.append(button('عرض تفاصيل الطلب',async()=>{
+   if(current!==c)return;
+   const x=await receiving(c).detail(v.kind,d.id);
+   detail.textContent=x?(v.kind==='purchase_order'
+    ?'الصنف: '+x.sku+' | المورد: '+x.supplierId+' | الكمية القصوى: '+x.quantity+' | تكلفة الوحدة: '+(x.costFils/1000).toFixed(3)+' د.ا'
+    :'بند الشراء: '+x.lineId+' | الصنف: '+x.sku+' | الكمية: '+x.qty+' | فاتورة المورد: '+x.supplierInvoice)
+    :'طلب عام بدون بند مرتبط للترحيل.';
+  }),detail);
+ }
  if(v.decisionReason)r.append(el('p','القرار: '+v.decisionReason));
  const allowed=v.status!=='pending'?[]:v.actor===c.uid?['cancelled']:review(c,v.kind)?['approved','rejected']:[];
  if(!allowed.length)return r;
@@ -61,6 +76,7 @@ function requestRow(c,d){
 }
 async function render(c){
  const d=$('drafts'),out=$('requests');
+ $('receiving').hidden=!makeDraft(c);
  $('draft-panel').hidden=!seeDraft(c)&&!makeDraft(c);$('draft').hidden=!makeDraft(c);
  const choices=Object.entries(kinds).filter(([k])=>makeRequest(c,k));
  $('request-panel').hidden=choices.length===0;$('kind').replaceChildren(...choices.map(([k,n])=>new Option(n,k)));
@@ -112,3 +128,15 @@ $('request').onsubmit=e=>{e.preventDefault();work(async()=>{
  await runTransaction(db,async tx=>{tx.set(p,pending(c,k,reference,why));});
  $('request').reset();await render(c);hint('تم ارسال الطلب دون ترحيل.');
 });};
+
+for(const [id,handler] of [
+ ['new-line',async(api,v)=>'معرف بند الشراء: '+await api.order({...v,quantity:Number(v.quantity)})],
+ ['new-receipt',async(api,v)=>'معرف طلب الاستلام: '+await api.requestReceipt({...v,qty:Number(v.qty)})],
+ ['post-receipt',async(api,v)=>{const r=await api.post(v.id.trim());return 'استلام محفوظ: '+r.id+' | الكمية: '+r.qty;}]
+]){
+ $(id).onsubmit=e=>{e.preventDefault();work(async()=>{
+  const c=current;if(!c||!makeDraft(c))return;
+  const values=Object.fromEntries([...new FormData($(id))].map(([k,v])=>[k,String(v).trim()]));
+  const msg=await handler(receiving(c),values);hint(msg);await render(c);
+ });};
+}
