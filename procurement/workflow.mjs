@@ -47,13 +47,14 @@ function receiving(c){return openReceiving({db,sdk:receiveSdk,branch:c.branch,ui
 function requestRow(c,d){
  const r=row(),v=d.data();r.append(el('strong',kinds[v.kind]+' | '+states[v.status]),el('span',v.reference),el('p',v.reason));
  r.append(el('small','معرف الطلب: '+d.id));
- if(['purchase_order','purchase_receive'].includes(v.kind)){
+ if(['purchase_order','purchase_receive','purchase_return'].includes(v.kind)){
   const detail=el('p');
   r.append(button('عرض تفاصيل الطلب',async()=>{
    if(current!==c)return;
    const x=await receiving(c).detail(v.kind,d.id);
    detail.textContent=x?(v.kind==='purchase_order'
     ?'الصنف: '+x.sku+' | المورد: '+x.supplierId+' | الكمية القصوى: '+x.quantity+' | تكلفة الوحدة: '+(x.costFils/1000).toFixed(3)+' د.ا'
+    :v.kind==='purchase_return'?'وصل الاستلام: '+x.receiptId+' | الصنف: '+x.sku+' | كمية المرتجع: '+x.qty
     :'بند الشراء: '+x.lineId+' | الصنف: '+x.sku+' | الكمية: '+x.qty+' | فاتورة المورد: '+x.supplierInvoice)
     :'طلب عام بدون بند مرتبط للترحيل.';
   }),detail);
@@ -132,6 +133,8 @@ $('request').onsubmit=e=>{e.preventDefault();work(async()=>{
 for(const [id,handler] of [
  ['new-line',async(api,v)=>'معرف بند الشراء: '+await api.order({...v,quantity:Number(v.quantity)})],
  ['new-receipt',async(api,v)=>'معرف طلب الاستلام: '+await api.requestReceipt({...v,qty:Number(v.qty)})],
+ ['new-purchase-return',async(api,v)=>'معرف طلب المرتجع: '+await api.requestReturn({...v,qty:Number(v.qty)})],
+ ['post-purchase-return',async(api,v)=>{const r=await api.postReturn(v.id);return 'مرتجع مورد محفوظ: '+r.id+' | الكمية: '+r.qty;}],
  ['post-receipt',async(api,v)=>{const r=await api.post(v.id.trim());return 'استلام محفوظ: '+r.id+' | الكمية: '+r.qty;}]
 ]){
  $(id).onsubmit=e=>{e.preventDefault();work(async()=>{

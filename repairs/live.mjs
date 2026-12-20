@@ -1,3 +1,4 @@
+import {mountRepairParts} from './parts-warranty.mjs';
 import {mountLifecycle} from './lifecycle.mjs';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
@@ -46,6 +47,8 @@ async function fetchIntakes(c){
   if(c.write){const b=el('button','استخدم مرجع الاستلام');b.type='button';b.onclick=()=>selectRef(x.id);r.append(b);}
   const panel=el('div');r.append(panel);
   mountLifecycle({container:panel,fs,db,branch:c.branch,intakeId:x.id,uid:c.uid,write:c.write,lead:c.review,isCurrent:()=>ctx===c});
+  const parts=el('div');r.append(parts);
+  mountRepairParts({container:parts,fs,db,branch:c.branch,intakeId:x.id,uid:c.uid,write:c.write,lead:c.review,owner:c.owner,isCurrent:()=>ctx===c});
   if(c.review&&c.write){
    const quote=el('form');
    const uid=el('input'),amount=el('input'),days=el('input');
@@ -116,7 +119,7 @@ $('branch-form').onsubmit=e=>{e.preventDefault();work(async()=>{
  if(!profile||!uid||!/^[a-zA-Z0-9_-]{1,40}$/.test(branch)||!profile.owner&&!profile.branches.includes(branch))throw Error('اختر فرعا مصرحا.');
  const snap=await fs.getDocFromServer(fs.doc(db,'erp','catchmobile','branches',branch));if(auth.currentUser?.uid!==uid)return;
  if(!snap.exists()||snap.data().active!==true)throw Error('الفرع غير فعال.');
- ctx={uid,branch,write:profile.write,review:profile.review};$('workspace').hidden=false;
+ ctx={uid,branch,write:profile.write,review:profile.review,owner:profile.owner};$('workspace').hidden=false;
  $('branch-label').textContent=snap.data().name||branch;$('intake').reset();$('request').reset();
  $('intake').hidden=!ctx.write;$('intake-readonly').hidden=ctx.write;$('request').hidden=!ctx.write;
  $('scope').value='mine';$('scope').options[1].hidden=!ctx.review;

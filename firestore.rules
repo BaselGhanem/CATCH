@@ -1256,6 +1256,381 @@ service cloud.firestore {
         && posSwitch(branchId,request.resource.data);
     }
 
+    // Spark trade-in: approved valuation, global IMEI lock, immutable cost,
+    // new device and existing inventory increment in one bounded transaction.
+    function tiIntent(b,id) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/tradeInIntents/$(id);
+    }
+    function tiReceipt(b,id) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/tradeInReceiptsPrivate/$(id);
+    }
+    function tiCan(b) {
+      let p = me();
+      let bData = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)).data;
+      return sparkRealBranch(b) && p.active == true && bData.active == true &&
+        (p.role == 'owner' || (p.role == 'branch_manager' && p.branchIds is list && b in p.branchIds &&
+          p.permissions is list && p.permissions.hasAll(['branch.read','inventory.write','cost.read'])));
+    }
+    function tiImei(v) { return v is string && v.matches('^[0-9]{15}$'); }
+    function tiShape(d) {
+      return d.keys().hasOnly(['customerId','sku','imei','battery','condition','valueFils','actor','at'])
+        && refId(d.customerId) && refId(d.sku) && tiImei(d.imei)
+        && d.battery is int && d.battery >= 0 && d.battery <= 100 && note(d.condition)
+        && sparkMoney(d.valueFils) && d.valueFils > 0 && d.actor == request.auth.uid && d.at == request.time;
+    }
+    match /erp/catchmobile/branches/{branchId}/tradeInIntents/{id} {
+      allow get, list: if signed() && tiCan(branchId);
+      allow create: if signed() && tiCan(branchId) && refId(id) && tiShape(request.resource.data);
+      allow update, delete: if false;
+    }
+    function tiApproved(b,id,d) {
+      let a = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/operationRequests/$(id)).data;
+      return a.kind == 'tradein_assessment' && a.reference == id && a.status == 'approved'
+        && a.actor == d.actor && a.decidedBy != d.actor && a.decidedAt >= d.at;
+    }
+    function tiPaired(b,id,d) {
+      let lock = getAfter(/databases/$(database)/documents/erp/catchmobile/imeiRegistry/$(d.imei)).data;
+      let device = getAfter(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/devices/$(d.imei)).data;
+      let c = getAfter(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/costVersions/$(id)).data;
+      let s = getAfter(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/inventory/$(d.sku)).data;
+      return lock.at == request.time && lock.branchId == b && lock.receiptId == id
+        && device.openedAt == request.time && device.tradeInId == id && device.productId == d.sku
+        && c.openedAt == request.time && c.serial == d.imei && c.costFils == d.valueFils
+        && s.lastTradeInId == id && s.productId == d.sku && s.updatedAt == request.time;
+    }
+    function tiValid(b,id,d) {
+      let i = get(tiIntent(b,id)).data;
+      let p = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/catalog/$(d.sku)).data;
+      let customer = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/crmContacts/$(d.customerId)).data;
+      return customer.archived == false && p.trackSerial == true && p.get('active',true) == true
+        && p.category == 'موبايل مستعمل'
+        && i.customerId == d.customerId && i.sku == d.sku && i.imei == d.imei
+        && i.battery == d.battery && i.condition == d.condition && i.valueFils == d.valueFils && i.actor == d.actor
+        && tiApproved(b,id,i) && tiPaired(b,id,d);
+    }
+    match /erp/catchmobile/branches/{branchId}/tradeInReceiptsPrivate/{id} {
+      allow get, list: if signed() && tiCan(branchId);
+      allow create: if signed() && tiCan(branchId) && refId(id) && tiShape(request.resource.data)
+        && tiValid(branchId,id,request.resource.data);
+      allow update, delete: if false;
+    }
+    function tiFresh(b,id,d) {
+      return d.actor == request.auth.uid && d.at == request.time && !exists(tiReceipt(b,id));
+    }
+    function tiLock(b,id,imei) {
+      let d = getAfter(tiReceipt(b,id)).data;
+      return tiFresh(b,id,d) && d.imei == imei;
+    }
+    match /erp/catchmobile/imeiRegistry/{imei} {
+      allow get: if owner();
+      allow create: if signed() && tiImei(imei) && request.resource.data.keys().hasOnly(['branchId','receiptId','at'])
+        && sparkRealBranch(request.resource.data.branchId) && refId(request.resource.data.receiptId)
+        && request.resource.data.at == request.time && tiLock(request.resource.data.branchId,request.resource.data.receiptId,imei);
+      allow update, delete, list: if false;
+    }
+    function tiDeviceShape(b,n,imei) {
+      let d = getAfter(tiReceipt(b,n.tradeInId)).data;
+      return tiFresh(b,n.tradeInId,d) && d.imei == imei
+        && n == {'productId':d.sku,'status':'متوفر','tradeInId':n.tradeInId,'costVersion':n.tradeInId,'openedAt':request.time};
+    }
+    match /erp/catchmobile/branches/{branchId}/devices/{imei} {
+      allow create: if signed() && sparkRealBranch(branchId) && tiImei(imei)
+        && refId(request.resource.data.tradeInId) && tiDeviceShape(branchId,request.resource.data,imei);
+    }
+    function tiCostShape(b,id,n) {
+      let d = getAfter(tiReceipt(b,id)).data;
+      return tiFresh(b,id,d)
+        && n == {'productId':d.sku,'serial':d.imei,'costFils':d.valueFils,'openedAt':request.time};
+    }
+    match /erp/catchmobile/branches/{branchId}/costVersions/{id} {
+      allow create: if signed() && sparkRealBranch(branchId) && refId(id) && tiCostShape(branchId,id,request.resource.data);
+    }
+    function tiIncrement(b,id,sku,before,n) {
+      let d = getAfter(tiReceipt(b,id)).data;
+      return tiFresh(b,id,d) && d.sku == sku && before.productId == sku
+        && before.qty is int && before.qty >= 0 && n.qty is int && n.qty == before.qty + 1
+        && n.updatedAt == request.time;
+    }
+    match /erp/catchmobile/branches/{branchId}/inventory/{sku} {
+      allow update: if signed() && sparkRealBranch(branchId) && refId(request.resource.data.lastTradeInId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qty','lastTradeInId','updatedAt'])
+        && tiIncrement(branchId,request.resource.data.lastTradeInId,sku,resource.data,request.resource.data);
+    }
+
+
+    // Installment tenders: actual received payment records, not external charges.
+    function instCan(b) {
+      return sparkRealBranch(b) && operationalScope(b) && cap('branch.read') && cap('finance.write');
+    }
+    function instPlan(b,id) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/installmentSchedules/$(id);
+    }
+    function instBalance(b,id) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/installmentBalances/$(id);
+    }
+    function instPayment(b,id) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/installmentPayments/$(id);
+    }
+    function instPaymentNew(b,id,planId,previous,next) {
+      let p = instPayment(b,id);
+      let payment = getAfter(p).data;
+      return !exists(p) && payment.planId == planId && payment.at == request.time
+        && payment.actor == request.auth.uid && next == previous + payment.amount;
+    }
+    function instBalanceShape(n) {
+      return n.keys().hasOnly(['paid','lastPaymentId','at']) && refId(n.lastPaymentId)
+        && sparkMoney(n.paid) && n.paid > 0 && n.at == request.time;
+    }
+    function instVerify(b,id,d) {
+      let plan = get(instPlan(b,d.planId)).data;
+      let after = getAfter(instBalance(b,d.planId)).data;
+      return plan.state == 'open' && plan.receiptId == d.planId && after.paid <= plan.principal
+        && after.lastPaymentId == id && after.at == request.time;
+    }
+    match /erp/catchmobile/branches/{branchId}/installmentSchedules/{id} {
+      allow get: if instCan(branchId);
+    }
+    match /erp/catchmobile/branches/{branchId}/installmentBalances/{id} {
+      allow get: if instCan(branchId);
+      allow create: if instCan(branchId) && refId(id) && instBalanceShape(request.resource.data)
+        && instPaymentNew(branchId,request.resource.data.lastPaymentId,id,0,request.resource.data.paid);
+      allow update: if instCan(branchId) && refId(id) && instBalanceShape(request.resource.data)
+        && instPaymentNew(branchId,request.resource.data.lastPaymentId,id,resource.data.paid,request.resource.data.paid);
+      allow list, delete: if false;
+    }
+    match /erp/catchmobile/branches/{branchId}/installmentPayments/{id} {
+      allow get: if instCan(branchId);
+      allow create: if instCan(branchId) && refId(id)
+        && request.resource.data.keys().hasOnly(['planId','actor','at','method','amount'])
+        && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time
+        && refId(request.resource.data.planId) && request.resource.data.method in ['cash','card','cliq']
+        && sparkMoney(request.resource.data.amount) && request.resource.data.amount > 0
+        && instVerify(branchId,id,request.resource.data);
+      allow list, update, delete: if false;
+    }
+
+    // Warranty v1: a single immutable entitlement for an unreturned serialized
+    // Spark sale. Its expiry is anchored to the sale, never to issuance time.
+    function warrantyBranch(b) {
+      return sparkRealBranch(b) && operationalScope(b) && cap('branch.read');
+    }
+    function warrantyIssue(b) {
+      return warrantyBranch(b) && cap('sales.read') && cap('sales.write');
+    }
+    function warrantySupport(b) {
+      return warrantyBranch(b) && cap('repair.read') && cap('repair.write');
+    }
+    function warrantyStillSold(b,sale,sku,serial) {
+      let p = /databases/$(database)/documents/erp/catchmobile/branches/$(b)/devices/$(serial);
+      let d = get(p).data;
+      return d.status == 'مباع' && d.saleId == sale && d.productId == sku
+        && !exists(opReturnTally(b,sale,sku));
+    }
+    function warrantyTerm(b,sale,d) {
+      let policy = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/catalog/$(d.sku)).data;
+      return policy.warrantyDays is int && policy.warrantyDays >= 1 && policy.warrantyDays <= 1825
+        && d.termDays == policy.warrantyDays && d.startsAt == sale.at
+        && d.expiresAt == sale.at + duration.value(d.termDays,'d') && request.time < d.expiresAt;
+    }
+    function warrantyBasis(b,saleId,d) {
+      let s = get(sparkSale(b,saleId)).data;
+      return s.format == 'spark-v1' && s.qty == 1 && s.sku == d.sku && s.serial == d.serial
+        && s.number == d.saleNumber && warrantyTerm(b,s,d)
+        && warrantyStillSold(b,saleId,d.sku,d.serial);
+    }
+    match /erp/catchmobile/branches/{branchId}/salesReceipts/{saleId}/warranty/entitlement {
+      allow get: if warrantyIssue(branchId) || warrantySupport(branchId);
+      allow create: if warrantyIssue(branchId) && refId(saleId)
+        && request.resource.data.keys().hasOnly(['sku','serial','saleNumber','termDays','startsAt','expiresAt','actor','at'])
+        && refId(request.resource.data.sku) && refId(request.resource.data.serial)
+        && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time
+        && warrantyBasis(branchId,saleId,request.resource.data);
+      allow list, update, delete: if false;
+    }
+    function warrantyClaimBasis(b,saleId,d) {
+      let w = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/salesReceipts/$(saleId)/warranty/entitlement).data;
+      return w.expiresAt > request.time && w.serial == d.serial && warrantyStillSold(b,saleId,w.sku,w.serial);
+    }
+    match /erp/catchmobile/branches/{branchId}/salesReceipts/{saleId}/warranty/claim {
+      allow get: if warrantyIssue(branchId) || warrantySupport(branchId);
+      allow create: if warrantySupport(branchId) && refId(saleId)
+        && request.resource.data.keys().hasOnly(['serial','issue','status','actor','at'])
+        && refId(request.resource.data.serial) && note(request.resource.data.issue)
+        && request.resource.data.status == 'received' && request.resource.data.actor == request.auth.uid
+        && request.resource.data.at == request.time && warrantyClaimBasis(branchId,saleId,request.resource.data);
+      allow list, update, delete: if false;
+    }
+
+    // Parts: immutable SKU/quantity approval; stock can only move together with its matching posting.
+    function rpiPath(b,id) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/repairPartIntents/$(id);
+    }
+    function rppPath(b,id) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/repairPartIssues/$(id);
+    }
+    function rpInventory(b,sku) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/inventory/$(sku);
+    }
+    function rpCatalog(b,sku) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/catalog/$(sku);
+    }
+    function rpEligibility(b,sku) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/repairEligibleParts/$(sku);
+    }
+    match /erp/catchmobile/branches/{branchId}/repairEligibleParts/{sku} {
+      allow get, list: if rlCanRead(branchId);
+      allow create, update: if owner() && rlCanRead(branchId) && sparkRealBranch(branchId)
+        && refId(sku) && request.resource.data.keys().hasOnly(['enabled','actor','at'])
+        && request.resource.data.enabled is bool && request.resource.data.actor == request.auth.uid
+        && request.resource.data.at == request.time
+        && get(rpCatalog(branchId,sku)).data.trackSerial == false;
+      allow delete: if false;
+    }
+    function rpApproved(d) {
+      return d.status == 'approved' && d.actor != d.decidedBy && d.decidedAt is timestamp;
+    }
+    match /erp/catchmobile/branches/{branchId}/repairPartIntents/{id} {
+      allow get, list: if rlCanRead(branchId);
+      allow create: if rlCanWrite(branchId) && sparkRealBranch(branchId) && refId(id)
+        && request.resource.data.keys().hasOnly(['intakeId','sku','qty','reason','actor','at','status','decidedBy','decidedAt','decisionReason'])
+        && opened(request.resource.data)
+        && refId(request.resource.data.intakeId) && refId(request.resource.data.sku)
+        && request.resource.data.qty is int && request.resource.data.qty > 0 && request.resource.data.qty <= 100
+        && get(rlStatePath(branchId,request.resource.data.intakeId)).data.state == 'repairing';
+      allow update: if rlCanWrite(branchId) && sparkRealBranch(branchId) && (
+        (rlLead() && resource.data.actor != request.auth.uid && decided(resource.data,request.resource.data,['approved','rejected']))
+        || (resource.data.actor == request.auth.uid && decided(resource.data,request.resource.data,['cancelled'])));
+      allow delete: if false;
+    }
+    function rpStockLink(b,sku,o,n) {
+      let p = rppPath(b,n.lastRepairIssueId);
+      let d = getAfter(p).data;
+      return !exists(p) && d.sku == sku && d.actor == request.auth.uid && d.at == request.time
+        && o.productId == sku && n.qty is int && n.qty >= 0 && n.qty == o.qty - d.qty
+        && d.costVersion == o.costVersion;
+    }
+    match /erp/catchmobile/branches/{branchId}/inventory/{sku} {
+      allow update: if rlCanWrite(branchId) && sparkRealBranch(branchId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qty','lastRepairIssueId','updatedAt'])
+        && request.resource.data.updatedAt == request.time && refId(request.resource.data.lastRepairIssueId)
+        && rpStockLink(branchId,sku,resource.data,request.resource.data);
+    }
+    function rpIssue(b,id,d) {
+      let i = get(rpiPath(b,id)).data;
+      let p = rpInventory(b,d.sku);
+      let old = get(p).data;
+      let after = getAfter(p).data;
+      let c = get(rpCatalog(b,d.sku)).data;
+      return rpApproved(i) && d.intakeId == i.intakeId && d.sku == i.sku && d.qty == i.qty
+        && getAfter(rlStatePath(b,d.intakeId)).data.state == 'repairing'
+        && c.active == true && c.trackSerial == false && old.productId == d.sku
+        && get(rpEligibility(b,d.sku)).data.enabled == true
+        && d.costVersion == old.costVersion && d.qty <= old.qty
+        && after.qty == old.qty - d.qty && after.lastRepairIssueId == id && after.updatedAt == request.time;
+    }
+    match /erp/catchmobile/branches/{branchId}/repairPartIssues/{id} {
+      allow get, list: if rlCanRead(branchId);
+      allow create: if rlCanWrite(branchId) && rlLead() && sparkRealBranch(branchId) && refId(id)
+        && request.resource.data.keys().hasOnly(['intakeId','sku','qty','costVersion','actor','at'])
+        && refId(request.resource.data.intakeId) && refId(request.resource.data.sku) && refId(request.resource.data.costVersion)
+        && request.resource.data.qty is int && request.resource.data.qty > 0
+        && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time
+        && rpIssue(branchId,id,request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // One claim per delivered service warranty; a decision does not trigger any payout or replacement.
+    function rwWarranty(b,id) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/repairServiceWarranties/$(id);
+    }
+    function rwCovered(b,id) {
+      let w = get(rwWarranty(b,id)).data;
+      return request.time <= w.issuedAt + duration.value(w.days,'d');
+    }
+    match /erp/catchmobile/branches/{branchId}/repairServiceWarranties/{id} {
+      allow get, list: if rlCanRead(branchId);
+      allow create: if rlCanWrite(branchId) && rlLead() && sparkRealBranch(branchId) && refId(id)
+        && request.resource.data.keys().hasOnly(['service','terms','days','actor','issuedAt'])
+        && note(request.resource.data.service) && note(request.resource.data.terms)
+        && request.resource.data.days is int && request.resource.data.days >= 1 && request.resource.data.days <= 365
+        && request.resource.data.actor == request.auth.uid && request.resource.data.issuedAt == request.time
+        && get(rlStatePath(branchId,id)).data.state == 'delivered';
+      allow update, delete: if false;
+    }
+    match /erp/catchmobile/branches/{branchId}/repairWarrantyClaims/{id} {
+      allow get, list: if rlCanRead(branchId);
+      allow create: if rlCanWrite(branchId) && sparkRealBranch(branchId) && refId(id)
+        && request.resource.data.keys().hasOnly(['reason','actor','at','status','decidedBy','decidedAt','decisionReason'])
+        && opened(request.resource.data) && rwCovered(branchId,id);
+      allow update: if rlCanWrite(branchId) && sparkRealBranch(branchId) &&
+        ((rlLead() && request.auth.uid != resource.data.actor && decided(resource.data,request.resource.data,['approved','rejected']))
+        || (request.auth.uid == resource.data.actor && decided(resource.data,request.resource.data,['cancelled'])));
+      allow delete: if false;
+    }
+
+
+    // Procurement return v1: independent approval, same SKU/cost as immutable receipt.
+    function prIntent(b,id) { return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/procReturnIntents/$(id); }
+    function prPosted(b,id) { return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/procPostedReturns/$(id); }
+    function prBalance(b,id) { return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/procReturnedBalances/$(id); }
+    match /erp/catchmobile/branches/{branchId}/procReturnIntents/{id} {
+      allow read: if procReader(branchId) || procReviewer(branchId,'purchase_return');
+      allow create: if procClerk(branchId) && refId(id)
+        && request.resource.data.keys().hasOnly(['receiptId','sku','qty','actor','at'])
+        && refId(request.resource.data.receiptId) && refId(request.resource.data.sku)
+        && request.resource.data.qty is int && request.resource.data.qty >= 1 && request.resource.data.qty <= 999
+        && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time;
+      allow update, delete: if false;
+    }
+    function prFresh(b,id,r) {
+      return r.at == request.time && r.actor == request.auth.uid && !exists(prPosted(b,id));
+    }
+    function prBalanceLink(b,receipt,old,n) {
+      let r = getAfter(prPosted(b,n.lastId)).data;
+      return n.keys().hasOnly(['qty','lastId','at']) && refId(n.lastId) && n.at == request.time && n.qty is int
+        && prFresh(b,n.lastId,r) && r.receiptId == receipt && r.beforeQty == old && n.qty == old + r.qty;
+    }
+    match /erp/catchmobile/branches/{branchId}/procReturnedBalances/{receiptId} {
+      allow get: if procReader(branchId);
+      allow create: if signed() && prBalanceLink(branchId,receiptId,0,request.resource.data);
+      allow update: if signed() && prBalanceLink(branchId,receiptId,resource.data.qty,request.resource.data);
+      allow delete, list: if false;
+    }
+    function prStockLink(b,sku,old,n) {
+      let r = getAfter(prPosted(b,n.lastPurchaseReturnId)).data;
+      return prFresh(b,n.lastPurchaseReturnId,r) && r.sku == sku && old.productId == sku
+        && old.costVersion == r.costVersion && old.qty is int && n.qty is int && n.qty >= 0 && n.qty == old.qty - r.qty;
+    }
+    match /erp/catchmobile/branches/{branchId}/inventory/{sku} {
+      allow update: if signed()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qty','lastPurchaseReturnId','updatedAt'])
+        && request.resource.data.updatedAt == request.time && refId(request.resource.data.lastPurchaseReturnId)
+        && prStockLink(branchId,sku,resource.data,request.resource.data);
+    }
+    function prPostMatches(b,id,d) {
+      let i = get(prIntent(b,id)).data;
+      let p = get(procReceipt(b,d.receiptId)).data;
+      let bal = getAfter(prBalance(b,d.receiptId)).data;
+      let stock = getAfter(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/inventory/$(d.sku)).data;
+      return i.actor == d.actor && i.receiptId == d.receiptId && i.sku == d.sku && i.qty == d.qty
+        && p.sku == d.sku && p.supplierId == d.supplierId && p.costVersion == d.costVersion && p.costFils == d.costFils
+        && bal.at == request.time && bal.lastId == id && bal.qty == d.beforeQty + d.qty && bal.qty <= p.qty
+        && stock.productId == d.sku && stock.lastPurchaseReturnId == id && stock.updatedAt == request.time
+        && procApproved(b,id,'purchase_return',i);
+    }
+    match /erp/catchmobile/branches/{branchId}/procPostedReturns/{id} {
+      allow get, list: if procReader(branchId);
+      allow create: if signed() && procSparkClerk(branchId) && refId(id)
+        && request.resource.data.keys().hasOnly(['receiptId','sku','qty','beforeQty','supplierId','costVersion','costFils','totalFils','actor','at'])
+        && refId(request.resource.data.receiptId) && refId(request.resource.data.sku) && refId(request.resource.data.costVersion)
+        && request.resource.data.qty is int && request.resource.data.qty >= 1 && request.resource.data.qty <= 999
+        && request.resource.data.beforeQty is int && request.resource.data.beforeQty >= 0 && sparkMoney(request.resource.data.costFils)
+        && request.resource.data.totalFils == request.resource.data.qty * request.resource.data.costFils
+        && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time
+        && prPostMatches(branchId,id,request.resource.data);
+      allow update, delete: if false;
+    }
+
     match /{document=**} { allow read, write: if false; }
   }
 }

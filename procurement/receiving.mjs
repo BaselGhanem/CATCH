@@ -52,7 +52,34 @@ export function openReceiving({db,sdk,branch,uid}){
  }
  async function detail(kind,id){
   ensure(key(id),'مرجع العملية غير صالح.');
-  return (await getDocFromServer(ref(kind==='purchase_order'?'procOrderLines':'procReceiveIntents',id))).data()??null;
+  return (await getDocFromServer(ref(kind==='purchase_order'?'procOrderLines':kind==='purchase_return'?'procReturnIntents':'procReceiveIntents',id))).data()??null;
  }
- return {order,requestReceipt,post,detail};
+ async function requestReturn({receiptId,qty,reason}){
+  ensure(key(receiptId)&&Number.isInteger(qty)&&qty>=1&&qty<=999,'راجع مرجع الاستلام والكمية.');
+  const rec=(await getDocFromServer(ref('procPostedReceipts',receiptId))).data();
+  ensure(key(rec?.sku)&&qty<=rec.qty,'وصل الاستلام غير متاح او الكمية تتجاوزه.');
+  return submit('purchase_return','procReturnIntents',{receiptId,sku:rec.sku,qty},reason);
+ }
+ async function postReturn(id){
+  ensure(key(id),'مرجع طلب المرتجع غير صالح.');
+  const p=ref('procPostedReturns',id);
+  return runTransaction(db,async tx=>{
+   const prior=await tx.get(p);
+   if(prior.exists()){ensure(prior.data().actor===uid,'هذا المرتجع مرحل بمستخدم اخر.');return {...prior.data(),id};}
+   const i=(await tx.get(ref('procReturnIntents',id))).data();
+   ensure(i?.actor===uid,'طلب المرتجع غير متاح لك.');
+   const t=ref('procReturnedBalances',i.receiptId),s=ref('inventory',i.sku);
+   const [source,tally,stock,approved]=await Promise.all([tx.get(ref('procPostedReceipts',i.receiptId)),tx.get(t),tx.get(s),tx.get(ref('operationRequests',id))]);
+   const r=source.data(),before=tally.data()?.qty??0,x=stock.data();
+   ensure(approved.data()?.status==='approved','طلب المرتجع لم يعتمد بعد.');
+   ensure(r?.sku===i.sku&&before+i.qty<=r.qty,'الكمية تتجاوز المتبقي من وصل الاستلام.');
+   ensure(x?.productId===i.sku&&x.costVersion===r.costVersion&&Number.isSafeInteger(x.qty)&&x.qty>=i.qty,'المخزون لا يكفي او تغيرت نسخة التكلفة.');
+   const record={receiptId:i.receiptId,sku:i.sku,qty:i.qty,beforeQty:before,supplierId:r.supplierId,costVersion:r.costVersion,
+    costFils:r.costFils,totalFils:r.costFils*i.qty,actor:uid,at:serverTimestamp()};
+   tx.set(p,record);tx.set(t,{qty:before+i.qty,lastId:id,at:serverTimestamp()});
+   tx.update(s,{qty:x.qty-i.qty,lastPurchaseReturnId:id,updatedAt:serverTimestamp()});
+   return {...record,id,at:null};
+  });
+ }
+ return {order,requestReceipt,post,detail,requestReturn,postReturn};
 }
