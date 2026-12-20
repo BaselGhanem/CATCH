@@ -1556,7 +1556,7 @@ service cloud.firestore {
       allow get, list: if rlCanRead(branchId);
       allow create: if rlCanWrite(branchId) && rlLead() && sparkRealBranch(branchId) && refId(id)
         && request.resource.data.keys().hasOnly(['service','terms','days','actor','issuedAt'])
-        && note(request.resource.data.service) && note(request.resource.data.terms)
+        && note(request.resource.data.get('service','')) && note(request.resource.data.terms)
         && request.resource.data.days is int && request.resource.data.days >= 1 && request.resource.data.days <= 365
         && request.resource.data.actor == request.auth.uid && request.resource.data.issuedAt == request.time
         && get(rlStatePath(branchId,id)).data.state == 'delivered';
