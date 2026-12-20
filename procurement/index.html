@@ -1,0 +1,9 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CATCH | المشتريات</title><link rel="stylesheet" href="../pos/ui.css"></head><body><main class="app">
+<header><div><p class="kicker">CATCH / PROCUREMENT</p><h1>المشتريات</h1><p>مسودات وموافقات فقط. لا تخصم من المخزون ولا تسجل دفعة.</p></div><a href="../">الرئيسية</a></header>
+<p id="feedback" role="status" aria-live="polite"></p><button id="login" hidden>دخول Google</button><button id="logout" hidden>خروج</button>
+<form id="scope" hidden><label>رمز الفرع<input id="branch" dir="ltr" required pattern="[A-Za-z0-9_-]{1,40}" autocomplete="off"></label><button>فتح الفرع</button></form>
+<div id="workspace" hidden><h2 id="current"></h2><button id="refresh" type="button">تحديث</button>
+<section id="draft-panel" hidden><h3>مسودات الشراء</h3><form id="draft"><label>مرجع المورد<input id="supplier" dir="ltr" required maxlength="128"></label><label>ملاحظة<textarea id="note" maxlength="300"></textarea></label><button>حفظ مسودة</button></form><div id="drafts"></div></section>
+<section id="request-panel" hidden><h3>طلب موافقة</h3><form id="request"><label>نوع الطلب<select id="kind"></select></label><label>مرجع العملية<input id="reference" dir="ltr" required maxlength="128"></label><label>السبب<textarea id="reason" required maxlength="300"></textarea></label><button>ارسال الطلب</button></form></section>
+<section><h3>طلبات المشتريات والموردين</h3><p>للممول: الموافقة لا تعني التحويل. للاستلام والمرتجعات: اكتب مرجع السجل وسبب الطلب.</p><div id="requests"></div></section></div>
+</main><script type="module" src="./workflow.mjs"></script></body></html>

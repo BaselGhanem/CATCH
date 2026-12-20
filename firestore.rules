@@ -462,7 +462,7 @@ service cloud.firestore {
     function sparkSaleLink(b,id) {
       let p = sparkSale(b,id);
       let d = getAfter(p).data;
-      return d.format == 'spark-v1' && d.actor == request.auth.uid && d.at == request.time && !exists(p);
+      return d.format in ['spark-v1','spark-v2'] && d.actor == request.auth.uid && d.at == request.time && !exists(p);
     }
     function sparkSaleMember(b,m) {
       return m.active == true && (m.role == 'owner' ||
@@ -477,7 +477,10 @@ service cloud.firestore {
         n.seq == p + 1 && n.seq <= 999999999 && n.at == request.time && refId(n.lastId);
     }
     function sparkCounterLink(b,n) {
-      return sparkSaleLink(b,n.lastId) && getAfter(sparkSale(b,n.lastId)).data.number == n.seq;
+      let p = sparkSale(b,n.lastId);
+      let d = getAfter(p).data;
+      return d.format in ['spark-v1','spark-v2'] && d.actor == request.auth.uid && d.at == request.time
+        && d.number == n.seq && !exists(p);
     }
     match /erp/catchmobile/branches/{branchId}/counters/pos {
       allow get: if signed() && sparkRealBranch(branchId) && sparkSaleMember(branchId,me());
@@ -493,9 +496,10 @@ service cloud.firestore {
     }
     function sparkInventoryLink(b,sku,old,d) {
       let sale = getAfter(sparkSale(b,d.lastSaleId)).data;
-      return sparkSaleLink(b,d.lastSaleId) && sale.sku == sku
-        && old.productId == sku && d.qty is int && d.qty >= 0 && d.qty == old.qty - sale.qty
-        && (sale.serial != null || old.costVersion == sale.costVersion);
+      return sale.format in ['spark-v1','spark-v2'] && sale.actor == request.auth.uid && sale.at == request.time
+        && !exists(sparkSale(b,d.lastSaleId)) && old.productId == sku && d.qty is int && d.qty >= 0
+        && (sale.format == 'spark-v2' ? sparkBundleStock(b,sku,old,d,sale)
+          : (sale.sku == sku && d.qty == old.qty - sale.qty && (sale.serial != null || old.costVersion == sale.costVersion)));
     }
     match /erp/catchmobile/branches/{branchId}/inventory/{sku} {
       allow update: if signed() && sparkRealBranch(branchId)
@@ -560,6 +564,34 @@ service cloud.firestore {
         && (branch.pricing in ['independent','central'])
         && sparkPrices(b,d,branch.pricing) && sparkSalePair(b,id,d);
     }
+    // Spark bundle has two quantity-tracked lines, no serialized line. This
+    // keeps the whole atomic request within the rules document-access budget.
+    function sparkBundleLine(x) {
+      return x is map && x.keys().hasOnly(['sku','qty','serial','costVersion','unitPrice','tax','total'])
+        && refId(x.sku) && refId(x.costVersion) && x.serial == null
+        && x.qty is int && x.qty >= 1 && x.qty <= 999
+        && sparkMoney(x.unitPrice) && sparkMoney(x.tax) && sparkMoney(x.total) && x.total > 0;
+    }
+    function sparkBundleStock(b,sku,prev,next,sale) {
+      let line = (sku == sale.a.sku ? sale.a : sale.b);
+      let product = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/catalog/$(sku)).data;
+      return line.sku == sku && next.qty == prev.qty - line.qty && prev.costVersion == line.costVersion
+        && product.get('active',true) == true && product.trackSerial == false
+        && sparkPrices(b,line,sale.pricing);
+    }
+    function sparkBundleAfter(b,id,sku) {
+      let s = getAfter(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/inventory/$(sku)).data;
+      return s.productId == sku && s.lastSaleId == id && s.updatedAt == request.time;
+    }
+    function sparkBundleAllowed(b,id,d) {
+      let branch = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)).data;
+      let settings = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/settings/pos).data;
+      let ctr = getAfter(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/counters/pos).data;
+      return branch.active == true && settings.enabled == true && sparkSaleMember(b,me())
+        && d.pricing in ['central','independent'] && branch.pricing == d.pricing
+        && d.number == ctr.seq && ctr.lastId == id && ctr.at == request.time
+        && sparkBundleAfter(b,id,d.a.sku) && sparkBundleAfter(b,id,d.b.sku);
+    }
     match /erp/catchmobile/branches/{branchId}/salesReceipts/{id} {
       allow get: if signed() && sparkRealBranch(branchId)
         && (resource == null || resource.data.actor == request.auth.uid) && sparkSaleMember(branchId,me());
@@ -572,7 +604,138 @@ service cloud.firestore {
         && sparkMoney(request.resource.data.unitPrice) && sparkMoney(request.resource.data.tax)
         && sparkMoney(request.resource.data.total) && request.resource.data.total > 0
         && sparkPaid(request.resource.data) && sparkSaleAllowed(branchId,id,request.resource.data);
+      allow create: if signed() && sparkRealBranch(branchId) && refId(id)
+        && request.resource.data.keys().hasOnly(['format','actor','at','pricing','number','a','b','total','paid'])
+        && request.resource.data.format == 'spark-v2'
+        && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time
+        && request.resource.data.number is int && request.resource.data.number > 0
+        && sparkBundleLine(request.resource.data.a) && sparkBundleLine(request.resource.data.b)
+        && request.resource.data.a.sku != request.resource.data.b.sku
+        && sparkMoney(request.resource.data.total)
+        && request.resource.data.total == request.resource.data.a.total + request.resource.data.b.total
+        && sparkPaid(request.resource.data)
+        && sparkBundleAllowed(branchId,id,request.resource.data);
       allow update, delete: if false;
+    }
+
+    // Read permission on the empty capability path is the client compatibility signal.
+    match /erp/catchmobile/branches/{branchId}/releaseCapabilities/posBasketAndReturn {
+      allow get: if signed() && sparkRealBranch(branchId) && sparkSaleMember(branchId,me());
+      allow list, create, update, delete: if false;
+    }
+
+    // Operational authorized return. One immutable request per return; one
+    // receipt line per return. Approved intent never moves stock on its own.
+    function opReturnIntent(b,id) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/returnIntents/$(id);
+    }
+    function opReturnDoc(b,id) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/approvedReturns/$(id);
+    }
+    function opReturnTally(b,sale,sku) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/salesReceipts/$(sale)/returnBalances/$(sku);
+    }
+    function opReturnLine(s,sku) {
+      return s.format == 'spark-v2' ? (s.a.sku == sku ? s.a : s.b) : s;
+    }
+    function opReturnActor(b) {
+      return signed() && sparkRealBranch(b) && activeBranch(b) && sparkSaleMember(b,me());
+    }
+    function opReturnReview(b) {
+      return flowInBranch(b) && flowReviewer('sale_return');
+    }
+    function opReturnIntentShape(d) {
+      return d.keys().hasOnly(['saleId','sku','qty','condition','reason','actor','at'])
+        && refId(d.saleId) && refId(d.sku) && note(d.reason)
+        && d.condition in ['sellable','damaged'] && d.qty is int && d.qty >= 1 && d.qty <= 999
+        && d.actor == request.auth.uid && d.at == request.time;
+    }
+    match /erp/catchmobile/branches/{branchId}/returnIntents/{id} {
+      allow get, list: if opReturnReview(branchId) || (opReturnActor(branchId) && resource.data.actor == request.auth.uid);
+      allow create: if opReturnActor(branchId) && refId(id) && opReturnIntentShape(request.resource.data);
+      allow update, delete: if false;
+    }
+    function opReturnLinked(b,id,d) {
+      return d.format == 'return-spark-v1' && d.actor == request.auth.uid && d.at == request.time && !exists(opReturnDoc(b,id));
+    }
+    function opReturnBalanceChange(b,sale,sku,previous,n) {
+      let d = getAfter(opReturnDoc(b,n.lastId)).data;
+      return n.keys().hasOnly(['qty','lastId','at']) && refId(n.lastId) && n.at == request.time
+        && n.qty is int && n.qty > previous && opReturnLinked(b,n.lastId,d)
+        && d.saleId == sale && d.sku == sku && d.beforeQty == previous && n.qty == previous + d.qty;
+    }
+    match /erp/catchmobile/branches/{branchId}/salesReceipts/{saleId}/returnBalances/{sku} {
+      allow get: if opReturnActor(branchId);
+      allow create: if signed() && opReturnBalanceChange(branchId,saleId,sku,0,request.resource.data);
+      allow update: if signed() && opReturnBalanceChange(branchId,saleId,sku,resource.data.qty,request.resource.data);
+      allow list, delete: if false;
+    }
+    function opReturnStockPair(b,id,d) {
+      let after = getAfter(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/inventory/$(d.sku)).data;
+      return after.lastReturnId == id && after.updatedAt == request.time;
+    }
+    function opReturnDevicePair(b,id,d) {
+      let after = getAfter(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/devices/$(d.serial)).data;
+      return after.lastReturnId == id && after.updatedAt == request.time;
+    }
+    function opReturnApproved(b,id,intent) {
+      let a = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/operationRequests/$(id)).data;
+      return a.kind == 'sale_return' && a.reference == id && a.actor == intent.actor
+        && a.status == 'approved' && a.decidedBy != a.actor && a.decidedAt >= intent.at;
+    }
+    function opReturnTotals(b,id,d,line) {
+      let tally = getAfter(opReturnTally(b,d.saleId,d.sku)).data;
+      return line.sku == d.sku && line.serial == d.serial && line.costVersion == d.costVersion
+        && tally.lastId == id && tally.at == request.time && tally.qty == d.beforeQty + d.qty && tally.qty <= line.qty
+        && d.total == int(line.total * tally.qty / line.qty) - int(line.total * d.beforeQty / line.qty);
+    }
+    function opReturnValid(b,id,d) {
+      let intent = get(opReturnIntent(b,id)).data;
+      let sale = get(sparkSale(b,d.saleId)).data;
+      let line = opReturnLine(sale,d.sku);
+      return (intent.actor == request.auth.uid || me().role == 'owner')
+        && intent.saleId == d.saleId && intent.sku == d.sku && intent.qty == d.qty && intent.condition == d.condition
+        && opReturnApproved(b,id,intent)
+        && sale.format in ['spark-v1','spark-v2'] && d.saleNumber == sale.number
+        && opReturnTotals(b,id,d,line)
+        && (d.condition == 'damaged' || opReturnStockPair(b,id,d))
+        && (d.serial == null || opReturnDevicePair(b,id,d));
+    }
+    match /erp/catchmobile/branches/{branchId}/approvedReturns/{id} {
+      allow get: if opReturnActor(branchId) && (resource == null || resource.data.actor == request.auth.uid);
+      allow create: if opReturnActor(branchId) && refId(id)
+        && request.resource.data.keys().hasOnly(['format','actor','at','saleId','saleNumber','sku','qty','beforeQty','serial','costVersion','condition','total'])
+        && request.resource.data.format == 'return-spark-v1' && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time
+        && refId(request.resource.data.saleId) && refId(request.resource.data.sku) && refId(request.resource.data.costVersion)
+        && request.resource.data.qty is int && request.resource.data.qty >= 1 && request.resource.data.qty <= 999
+        && request.resource.data.beforeQty is int && request.resource.data.beforeQty >= 0
+        && (request.resource.data.serial == null || refId(request.resource.data.serial))
+        && request.resource.data.condition in ['sellable','damaged'] && sparkMoney(request.resource.data.total)
+        && opReturnValid(branchId,id,request.resource.data);
+      allow update, delete: if false;
+    }
+    function opReturnStockLink(b,sku,prev,next) {
+      let d = getAfter(opReturnDoc(b,next.lastReturnId)).data;
+      return opReturnLinked(b,next.lastReturnId,d) && d.condition == 'sellable'
+        && prev.productId == sku && d.sku == sku && next.qty is int && next.qty == prev.qty + d.qty;
+    }
+    match /erp/catchmobile/branches/{branchId}/inventory/{sku} {
+      allow update: if signed() && sparkRealBranch(branchId) && refId(request.resource.data.lastReturnId)
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qty','lastReturnId','updatedAt'])
+        && opReturnStockLink(branchId,sku,resource.data,request.resource.data);
+    }
+    function opReturnDeviceLink(b,serial,prev,next) {
+      let d = getAfter(opReturnDoc(b,next.lastReturnId)).data;
+      return opReturnLinked(b,next.lastReturnId,d) && d.serial == serial && d.sku == prev.productId
+        && prev.status == 'مباع' && prev.saleId == d.saleId
+        && next.status == (d.condition == 'sellable' ? 'متوفر' : 'مرتجع تالف');
+    }
+    match /erp/catchmobile/branches/{branchId}/devices/{serial} {
+      allow update: if signed() && sparkRealBranch(branchId) && refId(request.resource.data.lastReturnId)
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','lastReturnId','updatedAt'])
+        && opReturnDeviceLink(branchId,serial,resource.data,request.resource.data);
     }
 
     // Phase 2 test register only: never posts to operational catalog, stock, or invoices.

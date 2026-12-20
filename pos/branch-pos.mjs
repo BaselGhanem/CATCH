@@ -6,7 +6,7 @@ const app=initializeApp({apiKey:'AIzaSyAkLxyX9UOCk7AwwMdGiZ8ITiR_rKrFfmA',authDo
 const provider=new GoogleAuthProvider();provider.setCustomParameters({prompt:'select_account'});
 const $=id=>document.getElementById(id), e=(tag,txt)=>{const n=document.createElement(tag);if(txt!=null)n.textContent=txt;return n;};
 const methods=['cash','card','cliq'],money=n=>(n/1000).toFixed(3)+' د.ا';
-let account=null,profile=null,branch=null,state=[],cart=new Map(),generation=0,pending=null,busy=false,online=false;
+let account=null,profile=null,branch=null,state=[],cart=new Map(),generation=0,pending=null,busy=false,online=false,newRules=false;
 const status=t=>$('status').textContent=t;
 const root=['erp','catchmobile'],col=(...p)=>collection(db,...root,...p),ref=(...p)=>doc(db,...root,...p);
 const goodBranch=s=>/^[A-Za-z0-9_-]{1,40}$/.test(s)&&s!=='.'&&s!=='..'&&!s.startsWith('pos-test-');
@@ -36,7 +36,7 @@ function renderProducts(){
  for(const p of rows.slice(0,30)){
   const row=e('div'),btn=e('button','اضف للسلة');row.className='branch-row';
   const valid=p.qty>0&&p.price!=null&&p.taxBps!=null;
-  btn.type='button';btn.disabled=!valid||!!pending||busy||(cart.size>0&&!cart.has(p.id));btn.onclick=()=>add(p);
+  btn.type='button';btn.disabled=!valid||!!pending||busy||(cart.size>=(newRules?2:1)&&!cart.has(p.id))||(cart.size>0&&!cart.has(p.id)&&(p.trackSerial||[...cart.values()].some(x=>x.p.trackSerial)));btn.onclick=()=>add(p);
   row.append(e('strong',p.name),e('small',[p.sku||p.id,'متاح '+p.qty,p.price==null?'بدون سعر معتمد':money(p.price),p.taxBps==null?'الضريبة غير محددة':null].filter(Boolean).join(' | ')),btn);out.append(row);
  }
 }
@@ -56,7 +56,7 @@ async function add(p){
  }catch(x){if(g===generation)status(x.message);}
 }
 function summary(){
- let total=0,valid=cart.size===1;const used=new Set();
+ let total=0,valid=cart.size>0&&cart.size<=(newRules?2:1);const used=new Set();
  for(const c of cart.values()){
   const qty=c.p.trackSerial?c.selected.length:c.qty;
   if(!Number.isInteger(qty)||qty<1||qty>c.p.qty||qty>999||(c.p.trackSerial&&qty!==1)||c.selected.some(s=>{if(used.has(s))return true;used.add(s);return false;})){valid=false;continue;}
@@ -71,7 +71,7 @@ function summary(){
 }
 function renderBasket(){
  $('basket').replaceChildren();
- $('posting-note').textContent=pending?'في فاتورة غير مؤكدة؛ اعد نفس المعاملة قبل اضافة فاتورة جديدة.':online?'الفرع مفعل للترحيل عبر Firebase. حاليا: صنف واحد بكل فاتورة، ورقم تسلسلي واحد للاجهزة.':'عرض وتجهيز سلة فقط. الترحيل غير مفعل لهذا الفرع او الحساب.';
+ $('posting-note').textContent=pending?'في فاتورة غير مؤكدة؛ اعد نفس المعاملة قبل اضافة فاتورة جديدة.':online?(newRules?'ترحيل مباشر: حتى صنفين من كميات المخزون، او جهاز واحد برقم تسلسلي.':'ترحيل مباشر: صنف واحد حاليا. تحديث القواعد مطلوب لتفعيل سلة الصنفين والمرتجعات.'):'عرض وتجهيز سلة فقط. الترحيل غير مفعل لهذا الفرع او الحساب.';
  $('publish').textContent=pending?'اعد نفس المعاملة':'تسجيل فاتورة بيع';
  for(const k of methods)$(k).disabled=!!pending;
  for(const [id,c] of cart){
@@ -93,7 +93,7 @@ async function loadBranch(id){
  const g=++generation;branch=null;pending=null;state=[];cart=new Map();$('workspace').hidden=true;status('جاري تحميل بيانات المخزون الفعلي…');
  try{
   const b=await getDocFromServer(ref('branches',id));if(!b.exists()||b.data().active!==true)throw Error('الفرع غير متاح.');
-  const [inv,catalog,pricing,ready]=await Promise.all([
+  const [inv,catalog,pricing,ready,bundleReady]=await Promise.all([
    readAll(col('branches',id,'inventory')),readAll(col('branches',id,'catalog')),
    readAll(b.data().pricing==='independent'?col('branches',id,'priceLists'):col('centralPrices')),availability()
   ]);
@@ -102,7 +102,7 @@ async function loadBranch(id){
   state=inv.flatMap(i=>{const p=products.get(i.productId),r=prices.get(i.productId);if(!p||p.active===false||!Number.isSafeInteger(i.qty))return [];
    return [{id:i.productId,sku:p.sku,barcode:p.barcode,name:p.name??i.productId,qty:i.qty,trackSerial:p.trackSerial===true,
      price:r?.active===false?null:(Number.isSafeInteger(r?.sellFils)&&r.sellFils>=0&&r.sellFils<=1e9?r.sellFils:null),taxBps:Number.isSafeInteger(r?.taxBps)&&(r?.taxBps)>=0&&(r?.taxBps)<=10000?(r?.taxBps):null}];});
-  state.sort((a,b)=>a.name.localeCompare(b.name,'ar'));branch={id};online=ready;
+  state.sort((a,b)=>a.name.localeCompare(b.name,'ar'));branch={id,pricing:b.data().pricing};online=ready;newRules=bundleReady;
   pending=JSON.parse(localStorage.getItem(key())||'null');$('workspace').hidden=false;status('مخزون فرع '+(b.data().name||id));renderProducts();renderBasket();
  }catch(x){if(generation===g)status(x.code==='permission-denied'?'حسابك ما عنده صلاحية مخزون هالفرع.':x.message);}
 }
@@ -111,13 +111,13 @@ $('search').oninput=renderProducts;
 for(const k of methods)$(k).oninput=summary;
 $('checkout').onsubmit=async x=>{
  x.preventDefault();if(busy||!branch||!account||$('publish').disabled)return;
- const g=generation,k=key(),s=summary(),draft=pending??{id:crypto.randomUUID(),branch:branch.id,lines:s.lines,payments:s.paid};
+ const g=generation,k=key(),s=summary(),draft=pending??{id:crypto.randomUUID(),branch:branch.id,pricing:branch.pricing,lines:s.lines,payments:s.paid};
  try{localStorage.setItem(k,JSON.stringify(draft));}catch{status('تعذر حفظ معرف المعاملة؛ لم ترسل الفاتورة.');return;}
  pending=draft;busy=true;renderBasket();renderProducts();
  try{
   const result=await postSparkBranchSale(db,account.uid,draft);
   if(result.id!==draft.id||!Number.isInteger(result.number))throw Error('المعاملة غير مؤكدة؛ اعد نفس العملية.');
-  localStorage.removeItem(k);if(generation===g){pending=null;cart.clear();await loadBranch(draft.branch);status('تم تسجيل فاتورة '+result.number+' بقيمة '+money(result.total));}
+  localStorage.removeItem(k);if(generation===g){pending=null;cart.clear();await loadBranch(draft.branch);status('تم تسجيل فاتورة '+result.number+' بقيمة '+money(result.total)+' | المعرف: '+result.id); const a=e('a','فتح مرتجع لهذه الفاتورة');a.href='./returns.html?branch='+encodeURIComponent(draft.branch)+'&receipt='+encodeURIComponent(result.id);$('status').append(' ',a);}
  }catch(error){
   if(error.definite){localStorage.removeItem(k);if(generation===g)pending=null;}
   if(generation===g)status(error.code==='permission-denied'?'لم تتأكد الفاتورة. راجع نشر القواعد وتفعيل الفرع والسعر والتكلفة ثم حدث المخزون.':error.message);
