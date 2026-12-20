@@ -1,0 +1,3 @@
+# CATCH repair acceptance sandbox
+
+Open `repairs/` when integrated. This is an isolated, browser-local prototype for roadmap items 2.10–2.18 and 2.34–2.36. It does not replace existing repair screens or use Firebase, roles, notifications, files, private customer data, payments, inventory or accounting. A locally logged consent reference is not an authenticated customer approval. Limited to one simulated claim per issued warranty. Use fictional inputs only. Local drafts can disappear when browser storage is cleared; this is not a concurrency-safe or durable backend. The remaining requirements include authenticated consent, private media, technicians as actual staff, parts motions, cost/payment linkage, notifications, and production validation.
