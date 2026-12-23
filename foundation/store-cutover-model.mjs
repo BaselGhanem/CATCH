@@ -2,7 +2,7 @@ import {digest,normalize} from './model.mjs';
 import {currentStoreReport} from '../analytics/current-store-model.mjs';
 const fils=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&Number.isSafeInteger(Math.round(v*1000))&&Math.abs(v*1000-Math.round(v*1000))<.0001?Math.round(v*1000):null;
 const skuOk=v=>typeof v==='string'&&/^[A-Z0-9_-]{1,70}$/.test(v);
-export async function inspectSingleStore(state){
+export async function inspectSingleStore(state,{taxBySku={}}={}){
  const mapped=normalize(state,'main'),sourceHash=await digest(state),report=currentStoreReport(state,{from:'2000-01-01',to:'2099-12-31'});
  const blockers=[],opening=[],seen=new Set();const totals={units:null,stockValue:null,sales:null,returns:null,gross:null,cogs:null};
  if(!report.valid||!report.stock)blockers.push('سجل المبيعات او المخزون غير مطابق؛ راجع المستندات قبل التفعيل.');
@@ -16,7 +16,7 @@ export async function inspectSingleStore(state){
   if(!skuOk(sku)||seen.has(sku)||cost===null||sale===null||sale<1||cost>sale||p.qty>99999)blockers.push('كود او سعر او تكلفة تحتاج مراجعة: '+p.name);
   seen.add(sku);
   if(p.trackSerial)blockers.push('رصيد IMEI يتطلب مسار افتتاح مسلسل موثق: '+p.name);
-  const taxBps=Number.isInteger(p.taxBps)&&p.taxBps>=0&&p.taxBps<=10000?p.taxBps:null;
+  const rate=Object.hasOwn(taxBySku,sku)?taxBySku[sku]:p.taxBps;const taxBps=Number.isInteger(rate)&&rate>=0&&rate<=10000?rate:null;
   if(taxBps===null)blockers.push('نسبة الضريبة للعمليات الجديدة غير مسجلة: '+p.name);
   opening.push({id:p.id,sku,name:p.name,qty:p.qty,costFils:cost,sellFils:sale,taxBps,trackSerial:!!p.trackSerial});
  }
@@ -27,6 +27,8 @@ export async function inspectSingleStore(state){
  if(receivables.some(x=>x===null||x>0))blockers.push('ذمم عملاء تحتاج افتتاحا مطابقا او مراجعة.');
  if(payables.some(x=>x===null||x>0))blockers.push('ذمم موردين تحتاج افتتاحا مطابقا او مراجعة.');
  if(state.repairs.some(x=>!['تم التسليم','ملغي','غير قابل للاصلاح'].includes(x.status)))blockers.push('طلبات صيانة مفتوحة تحتاج نقل حالة موثق.');
+ if(state.customers.length||state.suppliers.length||state.repairs.length||state.warranties.length||state.purchases.length||state.expenses.length)blockers.push('سجلات اضافية تتطلب مسار افتتاح متخصص قبل التفعيل.');
+ if(opening.length!==1)blockers.push('مسار التفعيل الحالي محدد لصنف افتتاح واحد مطابق؛ لا يتجاهل اصنافا اخرى.');
  const cash=state.payments.reduce((n,x)=>{const v=fils(x.amount);return n===null||v===null||!['قبض','صرف'].includes(x.kind)?null:n+(x.kind==='قبض'?v:-v);},0);
  if(cash===null)blockers.push('حركة مقبوضات او مدفوعات غير مكتملة.');
  return {sourceHash,archiveId:'store-'+sourceHash,counts:mapped.sourceCounts,totals:{...totals,recordedTenderMovement:cash,receivables:receivables.some(x=>x===null)?null:receivables.reduce((a,b)=>a+b,0),payables:payables.some(x=>x===null)?null:payables.reduce((a,b)=>a+b,0)},opening,blockers,readyForOpening:blockers.length===0};

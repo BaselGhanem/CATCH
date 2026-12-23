@@ -1,6 +1,6 @@
 import {exportXlsx} from '../exports/xlsx.mjs';
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e;};
-export function renderCurrentStore(result,{ar,num,money,absent,opts,locale}){
+export function renderCurrentStore(result,{ar,num,money,absent,opts,locale,archived=false}){
  const target=document.getElementById('current-store-content'),button=document.getElementById('export-current-store'),t=result.total;
  const f=x=>x==null?absent():money(x),n=x=>x==null?absent():num(x);
  const cards=el('div',null,'kpis');
@@ -10,8 +10,8 @@ export function renderCurrentStore(result,{ar,num,money,absent,opts,locale}){
  add(ar('مجمل ربح المبيعات','Recorded gross profit'),f(t.profit),ar('قبل المصروفات','Before expenses'));
  add(ar('هامش الربح','Gross margin'),result.valid&&t.net>0?num(t.profit/t.net*100)+'%':absent(),ar('من صافي الفواتير','Of recorded net sales'));
  add(ar('عدد الفواتير','Invoices'),n(result.invoices),ar('الفواتير المميزة بالفترة','Distinct posted invoices'));
- add(ar('قيمة المخزون الحالية','Current recorded stock value'),f(result.stock?.value),ar('حسب التكلفة المحفوظة','At recorded unit cost'));
- const note=el('p',ar('يعرض التقرير حركات المتجر المحفوظة فعليا، دون دمج اي سجلات اخرى. الضريبة ليست مفصولة في هذه الفواتير. خصم الفاتورة الموزع على الاصناف هو توزيع تناسبي للمبلغ المسجل، وليس خصما محفوظا لكل صنف.','This report shows the existing store records, without joining other data. Tax is not separately recorded. Whole-invoice discount is proportionally allocated only for SKU analysis.'));
+ add(archived?ar('قيمة المخزون وقت النقل','Stock value at cutover'):ar('قيمة المخزون الحالية','Current recorded stock value'),f(result.stock?.value),ar('حسب التكلفة المحفوظة','At recorded unit cost'));
+ const note=el('p',(archived?ar('سجل تاريخي محفوظ للقراءة فقط. لا يضاف رصيد اقفاله الى المخزون الحي. ','Read-only historical records. Historical closing stock is not added to live stock. '):'')+ar('يعرض التقرير حركات المتجر المحفوظة فعليا، دون دمج اي سجلات اخرى. الضريبة ليست مفصولة في هذه الفواتير. خصم الفاتورة الموزع على الاصناف هو توزيع تناسبي للمبلغ المسجل، وليس خصما محفوظا لكل صنف.','This report shows the existing store records, without joining other data. Tax is not separately recorded. Whole-invoice discount is proportionally allocated only for SKU analysis.'));
  const wrap=el('div',null,'table'),table=el('table'),thead=el('thead'),tr=el('tr'),tbody=el('tbody');
  [ar('الصنف','Product'),ar('البيع','Sales'),ar('المرتجع','Returns'),ar('صافي البيع','Net sales'),ar('التكلفة الصافية','Net cost'),ar('مجمل الربح','Gross profit'),ar('الوحدات الصافية','Net units')].forEach(x=>tr.append(el('th',x)));thead.append(tr);
  for(const r of result.rows){const x=el('tr');[r.name,f(result.valid?r.sales:null),f(result.valid?r.returns:null),f(r.net),f(r.cogs),f(r.profit),n(result.valid?r.units:null)].forEach(v=>x.append(el('td',v)));tbody.append(x);}table.append(thead,tbody);wrap.append(table);

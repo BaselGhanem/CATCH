@@ -1123,7 +1123,7 @@ function Ib(a){return AO()&&C!=An()&&Ga(a)&&(Ak()||Ej(a))&&Dr('member',C,null,a)
 function Ic(b,a){return AO()&&C!=An()&&D6(a)&&Ga(b)&&(Ak()||(Ej(a)&&Ej(b)))&&Dr('member',C,a,b);
 }allow update:if Ic(Ab(),Af());
 }}match/demoWorkspaces/catchmobile{allow get:if Ak();
-function Id(a){return Ak()&&Ae(a,['state','updatedBy'])&&Ed(a)&&a.state is map&&Ee(a.state);
+function Id(a){return Ak()&&Ae(a,['state','updatedBy'])&&Ed(a)&&a.state is map&&Ee(a.state)&&(resource==null||!Af().state.keys().hasAny(['cutover']));
 }allow create,update:if Id(Ab());
 }match/erp/catchmobile/audit{function FK(a,c,b){return existsAfter(b)&&Ad(b).lastAudit==c&&a.after==Ad(b)&&(exists(b)?a.before==Ac(b):a.before==null)&&(!exists(b)||Ac(b)!=Ad(b));
 }match/{id}{allow read:if Ak();

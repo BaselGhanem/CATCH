@@ -5,7 +5,8 @@ import {getFirestore,doc,collection,getDocFromServer,getDocsFromServer,writeBatc
 import {ROLE_NAMES,ROLE_CAPS,CAP_LABELS,STAFF_ROLES,can,canManage,normalize,digest} from './model.mjs';
 import {sealBackup,downloadBackup,openBackup,MAX_BACKUP_FILE_BYTES} from './backup.mjs';
 import {stageSnapshot,verifyStaged} from './staging.mjs';
-import {inspectSingleStore} from './store-cutover-model.mjs?v=1';
+import {inspectSingleStore} from './store-cutover-model.mjs?v=2';
+import {prepareCutover,openingDocuments,exactOpening,markerFor,isCutoverMarker,matchesArchivedSource} from './store-cutover.mjs?v=1';
 const config={apiKey:'AIzaSyAkLxyX9UOCk7AwwMdGiZ8ITiR_rKrFfmA',authDomain:'catch-262b5.firebaseapp.com',projectId:'catch-262b5',storageBucket:'catch-262b5.firebasestorage.app',messagingSenderId:'596446097181',appId:'1:596446097181:web:d54fac69ddafa0d9273bf4'};
 const app=initializeApp(config),auth=getAuth(app),db=getFirestore(app),provider=new GoogleAuthProvider();provider.setCustomParameters({prompt:'select_account'});
 const $=id=>document.getElementById(id), E=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -60,7 +61,7 @@ async function render(){
  if(tab==='branches'&&!SINGLE_BRANCH_MODE)$('view').innerHTML=panel('ادارة الفروع',(isOwner()?`<div class="toolbar">${button('اضافة فرع','branch-new','','primary')}</div>`:'')+table(['الرمز','الاسم','العنوان','التسعير','الحالة','اجراء'],branches.map(b=>[E(b.id),E(b.name),E(b.address),b.pricing==='independent'?'مستقل':'موحد',badge(b.active),isOwner()?button('تعديل','branch-edit',b.id):'—']))+`<p class="muted">هذا السجل يحدد نطاق الوصول. تعرض لوحة تشغيل الفروع بيانات V2 عند توفرها. لا ترحل الطلبات الارصدة تلقائيا.</p>`);
  if(tab==='members')$('view').innerHTML=panel('الموظفون والصلاحيات',`<div class="toolbar">${button('اعتماد حساب UID','member-new','','primary')}${!isOwner()?button('بحث UID','member-lookup'):''}</div>`+ (isOwner()?table(['الموظف','UID','الدور',...(SINGLE_BRANCH_MODE?[]:['الفروع']),'الحالة','اجراء'],members.map(m=>[E(m.name||(m.id===actor.uid?'مالك النظام':m.id)),E(m.id),E(storeRoleLabel(m.role,ROLE_NAMES[m.role]||m.role)),...(SINGLE_BRANCH_MODE?[]:[E((m.branchIds||[]).join('، '))]),badge(m.active),m.role==='owner'?'محمي':button('تعديل','member-edit',m.id)])):'<p>ادارة الموظفين ضمن فروعك باستخدام UID للبحث. لا يمكنك تعديل مدير فرع او مالك او منح صلاحية لا تملكها.</p>'));
  if(tab==='audit'){required(isOwner(),'غير مصرح');const logs=await list(query(col('audit'),orderBy('at','desc'),limit(100)));if(tab!=='audit')return;$('view').innerHTML=panel('اخر 100 عملية ادارية',table(['الوقت','المستخدم','النوع','الهدف','التفاصيل'],logs.map(a=>[E(a.at?.toDate?.().toLocaleString('ar-JO')||'—'),E(a.actor),E(a.kind),E(a.target),button('قبل / بعد','audit-details',a.id)])));window.auditCache=logs}
- if(tab==='migration'){$('view').innerHTML=panel('تجهيز نقل السجل الحالي',`<p>لا حذف ولا تسجيل فواتير تاريخية كبيع جديد. نفحص المصدر ونحفظ نسخة موثقة مطابقة، ثم نطابق ارصدة افتتاح المتجر قبل التفعيل.</p><div class="actions">${button('فحص المصدر والمطابقة','inspect','','primary')}${button('نسخة احتياطية مشفرة','backup','','secondary')}<a href="foundation/backup.html" class="secondary">اختبار الاستعادة محليا</a>${button('حفظ السجل الموثق','migrate','','secondary')}${button('استعادة نسخة للتجهيز','restore','','secondary')}</div><div id="migration-result" class="progress-status"></div>`);const runs=await list(query(col('imports'),orderBy('createdAt','desc'),limit(15)));if(tab!=='migration')return;$('view').insertAdjacentHTML('beforeend',panel('عمليات الترحيل',table(['المعرف','الحالة','البصمة','اجراء'],runs.map(r=>[E(r.id),E(r.status),E(r.sourceHash.slice(0,16)),r.status==='verified'?button('تحقق من النسخة','verify',r.id):'—']))))}
+ if(tab==='migration'){$('view').innerHTML=panel('تجهيز نقل السجل الحالي',`<p>لا حذف ولا تسجيل فواتير تاريخية كبيع جديد. نفحص المصدر ونحفظ نسخة موثقة مطابقة، ثم نطابق ارصدة افتتاح المتجر قبل التفعيل.</p><div class="actions">${button('فحص المصدر والمطابقة','inspect','','primary')}${button('نسخة احتياطية مشفرة','backup','','secondary')}<a href="foundation/backup.html" class="secondary">اختبار الاستعادة محليا</a>${button('حفظ السجل الموثق','migrate','','secondary')}${button('مطابقة وتهيئة المتجر الموحد','cutover','','primary')}${button('استعادة نسخة للتجهيز','restore','','secondary')}</div><div id="migration-result" class="progress-status"></div>`);const runs=await list(query(col('imports'),orderBy('createdAt','desc'),limit(15)));if(tab!=='migration')return;$('view').insertAdjacentHTML('beforeend',panel('عمليات الترحيل',table(['المعرف','الحالة','البصمة','اجراء'],runs.map(r=>[E(r.id),E(r.status),E(r.sourceHash.slice(0,16)),r.status==='verified'?button('تحقق من النسخة','verify',r.id):'—']))))}
 }
 async function getSource(){const snap=await getDocFromServer(doc(db,'demoWorkspaces','catchmobile'));required(snap.exists(),'لا توجد بيانات سحابية محفوظة للفحص.');return snap.data().state}
 function progress(msg){const el=$('migration-result');if(el)el.textContent=msg}
@@ -82,6 +83,47 @@ async function migrate(restored=null){
   progress:(done,all)=>progress('تم نسخ '+done+' من '+all+' سجل')
  });
  await render();const message='تم التحقق من السجل '+id+' دون تعديل المصدر. لا يوجد تفعيل تلقائي قبل مطابقة الارصدة.';progress(message);return message;
+}
+async function cutoverForm(){
+ required(isOwner(),'المالك فقط');const source=await getSource();
+ if(source.cutover){required(await matchesArchivedSource(source,source.cutover),'بصمة السجل بعد التفعيل غير مطابقة.');notice('المتجر مفعل مسبقا؛ لا تكرر الترحيل.','ok');return;}
+ const p=await inspectSingleStore(source),row=p.opening[0];
+ required(p.opening.length===1&&row&&!row.trackSerial,'الافتتاح الحالي يدعم صنفا واحدا غير مسلسل فقط.');
+ edit('تفعيل المتجر الموحد بعد المطابقة',`<p>نقل الرصيد المتبقي الى المتجر دون اعادة تسجيل فواتير قديمة. يحفظ المصدر التاريخي للقراءة فقط بعد التفعيل.</p><p>الصنف: ${E(row.name)} | الكود: ${E(row.sku)} | الكمية: ${E(row.qty)} | التكلفة للوحدة: ${E(row.costFils/1000)} JOD | السعر: ${E(row.sellFils/1000)} JOD</p><label>نسبة الضريبة للمبيعات الجديدة %<input name="tax" type="number" min="0" max="100" step="0.01" required value="${row.taxBps==null?'':E(row.taxBps/100)}"></label><label><input type="checkbox" name="confirmed" required>تمت مطابقة الرصيد ولن تسجل حركة في المصدر خلال التفعيل</label>`,async form=>{
+  required(form.get('confirmed'),'تاكيد المطابقة مطلوب');const text=String(form.get('tax')??'');const tax=Number(text)*100;required(text!==''&&Number.isInteger(tax)&&tax>=0&&tax<=10000,'حدد الضريبة المعتمدة.');
+  const g=session,cur=()=>required(session===g&&isOwner(),'انتهت جلسة المالك');
+  cur();const original=await getSource();required(await digest(original)===p.sourceHash,'تغير المصدر منذ المعاينة. اعد المطابقة.');
+  const archived=await getDocFromServer(ref('imports',p.archiveId));required(archived.exists(),'احفظ السجل الموثق اولا');
+  const plan=await prepareCutover({state:original,taxBySku:{[row.sku]:tax},manifest:archived.data(),loadArchive:k=>loadStaged(p.archiveId,k)});
+  cur();const main=ref('branches',STORE_BRANCH_ID),existing=await getDocFromServer(main);
+  if(!existing.exists())await pairedWrite('branch',STORE_BRANCH_ID,main,{name:String(original.settings?.name||'CATCH MOBILE').slice(0,100),address:'',pricing:'independent',active:true},true);
+  else required(existing.data().active===true&&existing.data().pricing==='independent','سجل التشغيل الحالي غير مناسب للتفعيل؛ لا تغييره آليا.');
+  cur();required(await digest(await getSource())===plan.sourceHash,'تغير المصدر؛ لم نفعل البيع.');
+  const sku=plan.opening[0].sku,opening=openingDocuments(plan.opening[0],actor.uid,serverTimestamp()),path=k=>ref('branches',STORE_BRANCH_ID,k,sku),sref=doc(db,'demoWorkspaces','catchmobile'),pref=ref('branches',STORE_BRANCH_ID,'settings','pos');
+  // Guard the prepare stage: existing openings may only be resumed if identical.
+  await runTransaction(db,async tx=>{
+   const entries=await Promise.all(Object.keys(opening).map(async k=>[k,await tx.get(path(k))]));const docs=Object.fromEntries(entries.map(([k,v])=>[k,v.exists()?v.data():null]));
+   if(Object.values(docs).some(Boolean)){required(exactOpening(docs,opening),'الرصيد الافتتاحي موجود بقيم اخرى؛ لن نستبدله.');return;}
+   for(const [k,v] of Object.entries(opening))tx.set(path(k),v);
+  });
+  cur();const [sold,returned,stockRows]=await Promise.all([getDocsFromServer(query(col('branches',STORE_BRANCH_ID,'salesReceipts'),limit(1))),getDocsFromServer(query(col('branches',STORE_BRANCH_ID,'approvedReturns'),limit(1))),getDocsFromServer(query(col('branches',STORE_BRANCH_ID,'inventory'),limit(2)))]);
+  required(sold.empty&&returned.empty&&stockRows.size===1&&stockRows.docs[0].id===sku,'وجدت حركات او ارصدة اخرى؛ لم نفعل النقل.');
+  const marker=markerFor(plan,new Date().toISOString()),staff=members.filter(x=>x.active&&x.role!=='owner'&&!(x.branchIds?.length===1&&x.branchIds[0]===STORE_BRANCH_ID));required(staff.length<=1,'نطاق التفعيل الحالي يتطلب مطابقة حسابات الموظفين قبل الانتقال.');const staffAudit=staff.map(m=>({id:m.id,auditId:uid(),before:Object.fromEntries(Object.entries(m).filter(([k])=>k!=='id'))}));
+  // This final transaction compares the exact immutable archived prefix, opening balances,
+  // and enables new sales with the source freeze marker atomically in the SAME database.
+  await runTransaction(db,async tx=>{
+   const [sourceSnap,arc,branch,pos,...allDocs]=await Promise.all([tx.get(sref),tx.get(ref('imports',plan.archiveId)),tx.get(main),tx.get(pref),...Object.keys(opening).map(k=>tx.get(path(k))),...staffAudit.map(m=>tx.get(memberRef(m.id)))]);const docs=allDocs.slice(0,Object.keys(opening).length),staffDocs=allDocs.slice(docs.length);
+   cur();required(sourceSnap.exists()&&!sourceSnap.data().state.cutover&&await digest(sourceSnap.data().state)===plan.sourceHash,'تغير المصدر؛ لا تفعيل.');
+   required(arc.data()?.status==='verified'&&arc.data().sourceHash===plan.sourceHash&&arc.data().resultHash===plan.archiveResultHash,'الارشيف غير مطابق.');
+   required(branch.data()?.active===true&&branch.data()?.pricing==='independent'&&(!pos.exists()||pos.data().enabled===false),'تم تغيير تهيئة التشغيل.');
+   required(exactOpening(Object.fromEntries(Object.keys(opening).map((k,i)=>[k,docs[i].data()])),opening),'فرق في الافتتاح؛ لا تفعيل.');
+   for(let i=0;i<staffAudit.length;i++){const x=staffAudit[i],before=staffDocs[i].data();required(before&&await digest(before)===await digest(x.before)&&before.active===true&&before.role!=='owner','تغير حساب الموظف؛ لم نفعل النقل.');const after={...before,branchIds:[STORE_BRANCH_ID],lastAudit:x.auditId};required(canManage(member,before,after),'صلاحية الموظف غير مطابقة');tx.set(memberRef(x.id),after);tx.set(ref('audit',x.auditId),{actor:actor.uid,kind:'member',target:x.id,before,after,at:serverTimestamp()});}
+   tx.update(sref,{state:{...sourceSnap.data().state,cutover:marker},updatedBy:actor.uid});
+   tx.set(pref,{enabled:true,openingSku:sku,updatedBy:actor.uid,updatedAt:serverTimestamp()});
+  });
+  cur();const final=await getSource();required(final.cutover?.archiveId===plan.archiveId&&await matchesArchivedSource(final,final.cutover),'تعذر التحقق من المصدر بعد التفعيل.');
+  return 'تم تفعيل المتجر الواحد بعد مطابقة الافتتاح وحفظ التاريخ. تم ابقاء الفاتورة التاريخية دون تعديل.';
+ });$('edit-save').textContent='اعتماد التفعيل والمطابقة';
 }
 function restoreForm(){
  required(isOwner(),'المالك فقط');
@@ -109,7 +151,7 @@ function clearWorkspace(){
  if($('edit-dialog').open)$('edit-dialog').close();
 }
 
-document.addEventListener('click',async e=>{const t=e.target.closest('[data-tab]'),a=e.target.closest('[data-action]');if(!member?.active)return;try{if(t&&!t.disabled&&(!SINGLE_BRANCH_MODE||t.dataset.tab!=='branches')){tab=t.dataset.tab;await render()}if(a){const id=a.dataset.id;switch(a.dataset.action){case 'branch-new':branchForm();break;case 'branch-edit':branchForm(id);break;case 'member-new':memberForm();break;case 'member-edit':memberForm(members.find(m=>m.id===id));break;case 'member-lookup':{const id=prompt('Firebase Auth UID');if(id){const x=await getDocFromServer(memberRef(id));required(x.exists(),'الحساب غير موجود');memberForm({id:x.id,...x.data()})}break}case 'audit-details':{const x=window.auditCache.find(a=>a.id===id);edit('سجل قبل وبعد',`<pre>${E(JSON.stringify({before:x.before,after:x.after},null,2))}</pre>`,async()=>{});$('edit-save').textContent='اغلاق';break}case 'inspect':await inspect();break;case 'backup':backupForm();break;case 'restore':restoreForm();break;case 'migrate':a.disabled=true;try{notice(await migrate(),'ok')}finally{a.disabled=false}break;case 'verify':{const m=await getDocFromServer(ref('imports',id));const hash=await verifyRun(id,m.data());required(hash===m.data().resultHash,'البصمة غير متطابقة');notice('تمت مطابقة بصمة النسخة المعزولة.','ok');break}}}}catch(err){notice(err.message,'error')}});
+document.addEventListener('click',async e=>{const t=e.target.closest('[data-tab]'),a=e.target.closest('[data-action]');if(!member?.active)return;try{if(t&&!t.disabled&&(!SINGLE_BRANCH_MODE||t.dataset.tab!=='branches')){tab=t.dataset.tab;await render()}if(a){const id=a.dataset.id;switch(a.dataset.action){case 'branch-new':branchForm();break;case 'branch-edit':branchForm(id);break;case 'member-new':memberForm();break;case 'member-edit':memberForm(members.find(m=>m.id===id));break;case 'member-lookup':{const id=prompt('Firebase Auth UID');if(id){const x=await getDocFromServer(memberRef(id));required(x.exists(),'الحساب غير موجود');memberForm({id:x.id,...x.data()})}break}case 'audit-details':{const x=window.auditCache.find(a=>a.id===id);edit('سجل قبل وبعد',`<pre>${E(JSON.stringify({before:x.before,after:x.after},null,2))}</pre>`,async()=>{});$('edit-save').textContent='اغلاق';break}case 'inspect':await inspect();break;case 'cutover':await cutoverForm();break;case 'backup':backupForm();break;case 'restore':restoreForm();break;case 'migrate':a.disabled=true;try{notice(await migrate(),'ok')}finally{a.disabled=false}break;case 'verify':{const m=await getDocFromServer(ref('imports',id));const hash=await verifyRun(id,m.data());required(hash===m.data().resultHash,'البصمة غير متطابقة');notice('تمت مطابقة بصمة النسخة المعزولة.','ok');break}}}}catch(err){notice(err.message,'error')}});
 $('login').onclick=()=>signInWithPopup(auth,provider).catch(e=>notice(e.message,'error'));$('logout').onclick=()=>signOut(auth);
 onAuthStateChanged(auth,user=>{
  const current=++session;watchMember?.();watchMember=null;actor=user;clearWorkspace();

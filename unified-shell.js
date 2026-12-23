@@ -56,7 +56,7 @@
  const legacyRoutes={sales:'branch-sales',products:'branch-stock',repairs:'branch-repairs',returns:'branch-returns',purchases:'branch-purchases',customers:'branch-customers',warranties:'branch-warranties',finance:'branch-credit',reports:'branch-insights'};
  function presentStaff(){
   if(!staffProfile)return;
-  const nav=by('staff-links'), panel=by('staff-panel'), key=location.hash.slice(1), current=staffTools.find(x=>x.key===(legacyRoutes[key]||key))??staffTools[0];
+  const nav=by('staff-links'), panel=by('staff-panel'), key=location.hash.slice(1), current=staffTools.find(x=>x.key===(legacyRoutes[key]||key))??(staffProfile.role==='owner'?staffTools.find(x=>x.key==='branch-insights'):null)??staffTools[0];
   nav.replaceChildren(...staffTools.map(x=>{
    const a=document.createElement('a');a.textContent=x.label;a.href='#'+x.key;
    if(x.key===current?.key)a.setAttribute('aria-current','page');return a;

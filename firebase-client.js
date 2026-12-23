@@ -1,4 +1,5 @@
 import './quick-fab.mjs?v=1';
+import {isCutoverMarker,matchesArchivedSource} from './foundation/store-cutover.mjs?v=1';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import {getFirestore,doc,getDocFromServer,runTransaction,onSnapshot} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
@@ -46,23 +47,31 @@ async function connect(user){
    return;
   }
   const initial=await getDocFromServer(ref);if(!same())return;
+  const initialState=initial.exists()?initial.data().state:window.catchERP.blank();
+  if(initialState?.cutover){
+   const marker=initialState.cutover;if(!isCutoverMarker(marker)||!await matchesArchivedSource(initialState,marker))throw Error('Cutover source integrity failed');
+   const [b,a,p]=await Promise.all([getDocFromServer(doc(firestore,'erp','catchmobile','branches','main')),getDocFromServer(doc(firestore,'erp','catchmobile','imports',marker.archiveId)),getDocFromServer(doc(firestore,'erp','catchmobile','branches','main','settings','pos'))]);
+   if(!same())return;if(b.data()?.active!==true||a.data()?.status!=='verified'||a.data().sourceHash!==marker.sourceHash||a.data().resultHash!==marker.resultHash||p.data()?.openingSku!==marker.openingSku)throw Error('Verified store cutover unavailable');
+   waiting=false;syncButton();showStaff(profile);window.CatchQuickFab.connect(user.uid,profile);
+   stopMember=onSnapshot(path,{includeMetadataChanges:true},snap=>{if(!same()||snap.metadata.fromCache)return;const m=snap.data();if(m?.active!==true||m.role!=='owner')denied('صلاحية الدخول انتهت.');},()=>{if(same())denied('تعذر التحقق من صلاحية الحساب.');});return;
+  }
   const adapter={uid:user.uid,modify(fn){
    if(!same())return Promise.reject(Error('انتهت جلسة تسجيل الدخول.'));
    return runTransaction(firestore,async tx=>{
     if(!same())throw Error('انتهت جلسة تسجيل الدخول.');
-    const snap=await tx.get(ref),state=snap.exists()?snap.data().state:window.catchERP.blank(),result=fn(state);
+    const snap=await tx.get(ref),state=snap.exists()?snap.data().state:window.catchERP.blank();if(state?.cutover)throw Error('تم توحيد السجل. اعد تحميل مساحة المتجر.');const result=fn(state);
     if(new TextEncoder().encode(JSON.stringify(state)).length>700000)throw Error('تم بلوغ حد مساحة البيانات.');
     if(!same())throw Error('انتهت جلسة تسجيل الدخول.');
     tx.set(ref,{state,updatedBy:user.uid});return {state,result};
    });
   }};
-  waiting=false;syncButton();window.catchERP.activate(adapter,initial.exists()?initial.data().state:window.catchERP.blank());window.CatchQuickFab.connect(user.uid,profile);
+  waiting=false;syncButton();window.catchERP.activate(adapter,initialState);window.CatchQuickFab.connect(user.uid,profile);
   stopMember=onSnapshot(path,{includeMetadataChanges:true},snap=>{
    if(!same()||snap.metadata.fromCache)return;
    const m=snap.data();if(m?.active!==true||m.role!=='owner')denied('صلاحية الدخول انتهت.');
   },()=>{if(same())denied('تعذر التحقق من صلاحية الحساب.');});
   stopData=onSnapshot(ref,{includeMetadataChanges:true},snap=>{
-   if(same()&&!snap.metadata.fromCache)window.catchERP.sync(snap.exists()?snap.data().state:window.catchERP.blank());
+   if(same()&&!snap.metadata.fromCache){const state=snap.exists()?snap.data().state:window.catchERP.blank();if(state?.cutover)connect(user);else window.catchERP.sync(state);}
   },()=>{if(same())denied('تعذر فتح بيانات CATCH بهالحساب.');});
  }catch(e){
   if(same())denied(e?.code==='permission-denied'?'هالحساب غير مصرح له بالدخول.':'تعذر التحقق من تسجيل الدخول. حاول مرة ثانية.');

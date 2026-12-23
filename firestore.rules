@@ -415,7 +415,8 @@ service cloud.firestore {
       allow create, update: if owner()
         && request.resource.data.keys().hasOnly(['state','updatedBy'])
         && request.resource.data.updatedBy == request.auth.uid
-        && request.resource.data.state is map && request.resource.data.state.version == 1;
+        && request.resource.data.state is map && request.resource.data.state.version == 1
+        && (resource == null || !resource.data.state.keys().hasAny(['cutover']));
       allow list, delete: if false;
     }
     // Local rule group: branches
