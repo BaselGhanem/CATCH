@@ -1,0 +1,42 @@
+name: Receipt rendering smoke test
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'invoice.css'
+      - 'shared/receipt-print.mjs'
+      - 'assets/catch-mobile-logo.jpeg'
+      - 'tests/receipt-print-*.test.mjs'
+      - '.github/workflows/receipt-render.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic-receipts:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned browser client (runner Chrome already available)
+        run: npm install --prefix "$RUNNER_TEMP/catch-print" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.66.1
+      - name: Run structural and synthetic browser print checks
+        run: |
+          CHROMIUM_PATH="$(command -v google-chrome || command -v chromium)"
+          test -x "$CHROMIUM_PATH"
+          export CHROMIUM_PATH
+          export NODE_PATH="$RUNNER_TEMP/catch-print/node_modules"
+          export CATCH_PRINT_ARTIFACTS="$RUNNER_TEMP/catch-print-pdfs"
+          node --test tests/receipt-print-model.test.mjs tests/receipt-print-browser.test.mjs
+      - name: Retain synthetic PDF samples
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-receipt-pdfs
+          path: ${{ runner.temp }}/catch-print-pdfs
+          retention-days: 3
+          if-no-files-found: error
