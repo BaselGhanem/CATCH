@@ -1,6 +1,7 @@
 import re, sys
 from pathlib import Path
-s=Path(sys.argv[1]).read_text()
+from rule_symbols import ALIASES,rewrite
+s=rewrite(Path(sys.argv[1]).read_text(),ALIASES,verify_names=True)
 # lex only; preserve literal contents
 pattern=r"""//[^\n]*|/\*[\s\S]*?\*/|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[a-zA-Z_][a-zA-Z0-9_]*|\d+|==|!=|>=|<=|&&|\|\||\s+|."""
 t=[m.group() for m in re.finditer(pattern,s) if not (m.group().isspace() or m.group().startswith(('//','/*')))]

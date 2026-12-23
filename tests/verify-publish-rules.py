@@ -66,7 +66,8 @@ def base36(n):
         if n==0:return out
 
 if __name__ == "__main__":
-    a=index(Path(sys.argv[1]).read_text()); b=index(Path(sys.argv[2]).read_text())
+    from rule_symbols import ALIASES,rewrite
+    a=index(Path(sys.argv[1]).read_text()); b=index(rewrite(Path(sys.argv[2]).read_text(),{v:k for k,v in ALIASES.items()}))
     aliases={'Z'+base36(n):name for n,name in enumerate(sorted(a[0]))}
     # Replace identifiers in calls/declarations only (not literals or object member methods).
     def undo(s):
