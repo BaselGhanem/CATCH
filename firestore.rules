@@ -1902,6 +1902,95 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // Cash drawer: one open session per actor and branch, actual counts only.
+    function drawerAccess(b) {
+      return sparkRealBranch(b) && flowInBranch(b) && cap('branch.read');
+    }
+    function drawerActor(b) {
+      return drawerAccess(b) && cap('finance.write');
+    }
+    function drawerHead(b,u) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/cashSessionHeads/$(u);
+    }
+    function drawerSession(b,id) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/cashSessions/$(id);
+    }
+    function drawerCounts(d) {
+      return d is map && d.keys().hasAll(['cash','card','cliq'])
+        && d.keys().hasOnly(['cash','card','cliq'])
+        && sparkMoney(d.cash) && sparkMoney(d.card) && sparkMoney(d.cliq);
+    }
+    function drawerOpened(d) {
+      return d.keys().hasAll(['actor','label','openingCash','openedAt','state','closedAt','counted','closeNote','reviewedBy','reviewedAt','reviewNote'])
+        && d.keys().hasOnly(['actor','label','openingCash','openedAt','state','closedAt','counted','closeNote','reviewedBy','reviewedAt','reviewNote'])
+        && d.actor == request.auth.uid && d.label is string && d.label.size() > 0 && d.label.size() <= 80
+        && sparkMoney(d.openingCash) && d.openedAt == request.time && d.state == 'open'
+        && d.closedAt == null && d.counted == null && d.closeNote == null
+        && d.reviewedBy == null && d.reviewedAt == null && d.reviewNote == null;
+    }
+    function drawerHeadOpen(b,id) {
+      let p = drawerHead(b,request.auth.uid);
+      let h = getAfter(p).data;
+      return (!exists(p) || get(p).data.activeId == null)
+        && h.actor == request.auth.uid && h.activeId == id && h.lastId == id && h.at == request.time;
+    }
+    function drawerHeadClose(b,id) {
+      let p = drawerHead(b,request.auth.uid);
+      let h = getAfter(p).data;
+      return get(p).data.activeId == id && h.actor == request.auth.uid
+        && h.activeId == null && h.lastId == id && h.at == request.time;
+    }
+    function drawerHeadShape(d) {
+      return d.keys().hasAll(['actor','activeId','lastId','at'])
+        && d.keys().hasOnly(['actor','activeId','lastId','at'])
+        && d.actor == request.auth.uid && refId(d.lastId) && d.at == request.time;
+    }
+    function drawerHeadFresh(b,d) {
+      let p = drawerSession(b,d.lastId);
+      let x = getAfter(p).data;
+      return !exists(p) && d.activeId == d.lastId && drawerOpened(x);
+    }
+    function drawerHeadClosed(b,previous,d) {
+      let p = drawerSession(b,d.lastId);
+      let x = getAfter(p).data;
+      return previous.activeId == d.lastId && d.activeId == null
+        && get(p).data.state == 'open' && x.actor == request.auth.uid
+        && x.state == 'closed' && x.closedAt == request.time;
+    }
+    match /erp/catchmobile/branches/{branchId}/cashSessionHeads/{uid} {
+      allow get: if drawerAccess(branchId) && ((uid == request.auth.uid && cap('finance.write')) || cap('finance.read'));
+      allow create: if drawerActor(branchId) && uid == request.auth.uid
+        && drawerHeadShape(request.resource.data) && drawerHeadFresh(branchId,request.resource.data);
+      allow update: if drawerActor(branchId) && uid == request.auth.uid
+        && drawerHeadShape(request.resource.data)
+        && ((resource.data.activeId == null && drawerHeadFresh(branchId,request.resource.data))
+          || (resource.data.activeId != null && drawerHeadClosed(branchId,resource.data,request.resource.data)));
+      allow list, delete: if false;
+    }
+    match /erp/catchmobile/branches/{branchId}/cashSessions/{id} {
+      allow get, list: if drawerAccess(branchId)
+        && (cap('finance.read') || (cap('finance.write') && resource.data.actor == request.auth.uid));
+      allow create: if drawerActor(branchId) && refId(id)
+        && drawerOpened(request.resource.data) && drawerHeadOpen(branchId,id);
+      allow update: if drawerActor(branchId) && resource.data.actor == request.auth.uid
+        && resource.data.state == 'open' && request.resource.data.state == 'closed'
+        && request.resource.data.closedAt == request.time
+        && drawerCounts(request.resource.data.counted)
+        && request.resource.data.closeNote is string && request.resource.data.closeNote.size() <= 300
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state','closedAt','counted','closeNote'])
+        && drawerHeadClose(branchId,id);
+      allow update: if drawerAccess(branchId) && flowReviewer('cash_close')
+        && resource.data.actor != request.auth.uid && resource.data.state == 'closed'
+        && resource.data.reviewedBy == null && request.resource.data.reviewedBy == request.auth.uid
+        && request.resource.data.reviewedAt == request.time && note(request.resource.data.reviewNote)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reviewedBy','reviewedAt','reviewNote']);
+      allow delete: if false;
+    }
+    // Finance readers need immutable collection tenders for exact drawer windows.
+    match /erp/catchmobile/branches/{branchId}/installmentPayments/{id} {
+      allow get, list: if drawerAccess(branchId) && cap('finance.read');
+    }
+
     match /{document=**} { allow read, write: if false; }
   }
 }

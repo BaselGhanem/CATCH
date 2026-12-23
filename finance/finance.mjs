@@ -1,3 +1,4 @@
+import {bindCash} from './cash.mjs';
 import {exportXlsx} from '../exports/xlsx.mjs';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
@@ -11,9 +12,10 @@ const say=t=>$('status').textContent=t, el=(t,text)=>{const e=document.createEle
 const owner=()=>member?.role==='owner',has=x=>owner()||member?.permissions?.includes(x)===true;
 const today=localDay(new Date());$('from').value=today.slice(0,8)+'01';$('to').value=today;
 let user=null,member=null,epoch=0,report=null,busy=false;
+const drawer=bindCash({db,identity:()=>({uid:user?.uid,b:$('branch').value}),can:p=>p==='reviewCash'?(owner()||(member?.role==='branch_manager'&&has('finance.read'))):has(p),run:work,notify:say});
 const store=()=>({uid:user?.uid,b:$('branch').value,revision:epoch});
 const valid=t=>t.uid===user?.uid&&t.b===$('branch').value&&t.revision===epoch;
-function clear(){report=null;for(const id of ['kpis','coverage','issues','journalRows','balance','agedRows','reqRows'])$(id).replaceChildren();$('csv').disabled=true;$('xlsx').disabled=true;}
+function clear(){report=null;for(const id of ['kpis','coverage','issues','journalRows','balance','agedRows','reqRows','supplierRows','supplierDetails'])$(id).replaceChildren();$('csv').disabled=true;$('xlsx').disabled=true;}
 function table(parent,headers,rows){
  parent.replaceChildren();if(!rows.length){parent.append(el('p','لا توجد سجلات مطابقة.'));return;}
  const wrap=el('div','');wrap.className='finance-table';const t=el('table',''),head=el('thead',''),hr=el('tr',''),body=el('tbody','');
@@ -26,7 +28,7 @@ function journal(){if(!report)return;const q=$('search').value.trim().toLowerCas
 }
 function show(result,coverage,age,agingFailures){
  report=result; const s=result.summary;
- const rows=[['فواتير الفترة',s.invoiceCount],['اجمالي الفواتير شامل الضريبة',money(s.sales)],['المردودات المسجلة',money(s.returns)],['صافي المبيعات قبل الضريبة',money(s.net)],['نقد الفواتير',money(s.cash)],['بطاقات الفواتير',money(s.card)],['CliQ الفواتير',money(s.cliq)],['ذمم جديدة',money(s.credit)],['مردودات للتسوية',money(s.refundsToReconcile)],['قيمة الاستبدال العينية',money(s.trade)],['مصروفات مسجلة ومدفوعة',money(s.expenses)]];
+ const rows=[['فواتير الفترة',s.invoiceCount],['اجمالي الفواتير شامل الضريبة',money(s.sales)],['المردودات المسجلة',money(s.returns)],['صافي المبيعات قبل الضريبة',money(s.net)],['نقد الفواتير',money(s.cash)],['بطاقات الفواتير',money(s.card)],['CliQ الفواتير',money(s.cliq)],['ذمم جديدة',money(s.credit)],['تحصيل اقساط',money(s.collected)],['مردودات للتسوية',money(s.refundsToReconcile)],['قيمة الاستبدال العينية',money(s.trade)],['مصروفات مسجلة ومدفوعة',money(s.expenses)]];
  if(has('cost.read'))rows.push(['تكلفة المبيعات المتاحة',money(s.cogs)],['تكلفة المردود الصالح المتاحة',money(s.returnedCost)]);if(has('cost.read')&&has('profit.read'))rows.push(['مجمل الربح من البيع',money(s.gross)]);if(has('cost.read')&&has('purchase.read'))rows.push(['مشتريات مستلمة',money(s.purchase)],['مردودات مشتريات',money(s.purchaseReturns)]);
  for(const [a,b] of rows){const d=el('div','');d.className='finance-kpi';d.append(el('span',a),el('strong',b));$('kpis').append(d);}
  $('coverage').replaceChildren(...coverage.map(t=>el('li',t)));
@@ -50,7 +52,7 @@ async function load(){
  if(!has('finance.read')||!has('sales.read')){say('عرض التقرير يحتاج صلاحيات المالية والمبيعات.');return;}
  say('جاري قراءة السجلات التشغيلية من الخادم...');
  const [sales,returns]=await Promise.all([loadRows(b,'salesReceipts',from,to),loadRows(b,'approvedReturns',from,to)]);
- const expenses=await loadRows(b,'expenseReceipts',from,to).catch(e=>{if(e.code==='permission-denied')return null;throw e;});
+ const [expenses,collections]=await Promise.all(['expenseReceipts','installmentPayments'].map(k=>loadRows(b,k,from,to).catch(e=>{if(e.code==='permission-denied')return null;throw e;})));
  const originals=new Map(sales.map(s=>[s.id,s]));
  const missing=[...new Set(returns.map(r=>r.saleId).filter(id=>!originals.has(id)))];
  for(const [id,d] of await mapConcurrent(missing,async id=>(await getDocFromServer(B(b,'salesReceipts',id))).data()))originals.set(id,d);
@@ -64,17 +66,31 @@ async function load(){
   return agePlan(p.data(),x.data()?.paid??0,localDay(new Date()));
  });
  if(!valid(t))return;
- const coverage=['الفترة حسب توقيت عمان. عدد السجلات: فواتير '+sales.length+'، مردودات '+returns.length+'.','يشمل المقابل النقدي للفاتورة فقط، لا يشمل التحصيل اللاحق او تسوية البنك او المصروفات غير المثبتة.','المردود غير الصالح لا يرجع تكلفة للمخزون.','القيود لا ترحل تلقائيا؛ المستندات غير المغطاة لا تعتبر صفرا.'];
+ const coverage=['الفترة حسب توقيت عمان. عدد السجلات: فواتير '+sales.length+'، مردودات '+returns.length+'.','يشمل دفعات الفواتير وتحويلات التحصيل الموثقة المتاحة، لا يشمل تسوية البنك او المصروفات غير المثبتة.','المردود غير الصالح لا يرجع تكلفة للمخزون.','القيود لا ترحل تلقائيا؛ المستندات غير المغطاة لا تعتبر صفرا.'];
+ coverage.push(collections===null?'مصدر التحصيل غير متاح.':'تحصيلات اقساط: '+collections.length+' سند محفوظ.');
  coverage.push(expenses===null?'مصدر المصاريف غير متاح؛ لا يعرض صفر على انه رصيد.':'مصروفات مدفوعة: '+expenses.length+' سند مستقل معتمد.');
  coverage.push(readProc?'المشتريات: '+purchases.length+' استلام، '+purchaseReturns.length+' مردود. التسوية مع المورد لم تثبت بعد.':'مصادر المشتريات لا تدخل التقرير لصلاحية الحساب.');
  coverage.push(readRepair?'صرف الصيانة: '+parts.length+' حركة. لا يمثل ايراد صيانة.':'مصادر الصيانة غير متاحة للحساب.');
  coverage.push(costAllowed?'تكاليف البيع من مراجع التكلفة الثابتة.':'تكاليف وارباح غير متاحة لهذا الحساب.');
- show(project({sales,returns,expenses,purchases,purchaseReturns,parts,opened,costs,originals,costAllowed}),coverage,[...aged].map(([id,r])=>({id,...r})),creditIds.filter(id=>!aged.has(id)));say('تم عرض سجلات الفرع الفعلية.');
+ supplierReport(readProc?purchases:null,readProc?purchaseReturns:null);
+ show(project({sales,returns,expenses,collections,purchases,purchaseReturns,parts,opened,costs,originals,costAllowed}),coverage,[...aged].map(([id,r])=>({id,...r})),creditIds.filter(id=>!aged.has(id)));say('تم عرض سجلات الفرع الفعلية.');
 }
-const kinds={cash_open:'فتح صندوق',cash_close:'اغلاق صندوق',cash_transfer:'تحويل بين الحسابات',expense_request:'اعتماد مصروف',payment_voucher:'سند قبض او صرف',account_reconcile:'مطابقة حساب',journal_adjustment:'طلب تسوية قيد',period_close:'اغلاق فترة',supplier_payment:'طلب دفع مورد',payroll_run:'مسير رواتب',commission_run:'مسير عمولات'};
-const canOpen=k=>owner()||(has('finance.write')&&!['payroll_run','commission_run'].includes(k)&&(k!=='supplier_payment'||has('cost.read')));
+function supplierReport(purchases,returns){
+ const t=$('supplierRows'),d=$('supplierDetails');t.replaceChildren();d.replaceChildren();
+ if(purchases===null||returns===null){t.append(el('p','سجلات الموردين غير متاحة لهذا الحساب.'));return;}
+ const rows=new Map(),details=[];
+ for(const [items,isReturn] of [[purchases,false],[returns,true]])for(const x of items){
+  if(typeof x.supplierId!=='string'||!Number.isSafeInteger(x.totalFils)||x.totalFils<0||!Number.isSafeInteger(x.qty)||x.qty<1||!Number.isSafeInteger(x.costFils)||x.qty*x.costFils!==x.totalFils){t.replaceChildren(el('p','هناك سجل توريد غير مكتمل؛ لم تعرض نتيجة ناقصة.'));return;}
+  const a=rows.get(x.supplierId)??{received:0,returned:0};a[isReturn?'returned':'received']+=x.totalFils;rows.set(x.supplierId,a);
+  details.push([dayOf(x.at),x.supplierId,isReturn?'مردود':'استلام',x.supplierInvoice??x.receiptId??x.id,x.sku,x.qty,money(x.totalFils)]);
+ }
+ table(t,['المورد','استلامات الفترة','مردودات الفترة','صافي حركة التوريد'],[...rows].sort((a,b)=>(b[1].received-b[1].returned)-(a[1].received-a[1].returned)).map(([id,x])=>[id,money(x.received),money(x.returned),money(x.received-x.returned)]));
+ table(d,['التاريخ','المورد','الحركة','المستند','الصنف','الكمية','القيمة'],details.sort((a,b)=>b[0].localeCompare(a[0])));
+}
+const kinds={cash_open:'طلبات فتح سابقة (لا تسجل جلسة)',cash_close:'طلبات اغلاق سابقة (لا تسجل جرد)',cash_transfer:'تحويل بين الحسابات',expense_request:'اعتماد مصروف',payment_voucher:'سند قبض او صرف',account_reconcile:'مطابقة حساب',journal_adjustment:'طلب تسوية قيد',period_close:'اغلاق فترة',supplier_payment:'طلب دفع مورد',payroll_run:'مسير رواتب',commission_run:'مسير عمولات'};
+const canOpen=k=>!['cash_open','cash_close'].includes(k)&&(owner()||(has('finance.write')&&!['payroll_run','commission_run'].includes(k)&&(k!=='supplier_payment'||has('cost.read'))));
 const reviewer=k=>owner()||(member?.role==='branch_manager'&&has('finance.read')&&['cash_open','cash_close','expense_request'].includes(k));
-const canList=k=>reviewer(k)||canOpen(k);
+const canList=k=>reviewer(k)||canOpen(k)||(['cash_open','cash_close'].includes(k)&&has('finance.write'));
 $('expenseCategory').replaceChildren(...Object.entries(expenseCategories).map(([k,v])=>new Option(v,k)));
 $('expenseMethod').replaceChildren(...Object.entries(expenseMethods).map(([k,v])=>new Option(v,k)));
 function updateKind(){const k=$('kind').value,isExpense=k==='expense_request';$('reqForm').hidden=!canOpen(k);$('expenseFields').hidden=!isExpense;$('expenseAmount').required=isExpense;$('reference').maxLength=isExpense?80:128;$('reqRows').replaceChildren();}
@@ -109,15 +125,15 @@ $('reqForm').onsubmit=e=>{e.preventDefault();work(async()=>{const t=store(),k=$(
  if(k==='expense_request'){await requestExpense(db,t.b,t.uid,{reference,description:reason,amount:$('expenseAmount').value,category:$('expenseCategory').value,method:$('expenseMethod').value});}
  else await addDoc(BC(t.b,'operationRequests'),{kind:k,reference,reason,actor:t.uid,at:serverTimestamp(),status:'pending',decidedBy:null,decidedAt:null,decisionReason:null});if(valid(t)){$('reqForm').reset();say('سجل طلب الاعتماد دون ترحيل مبلغ.');await loadRequests();}
  });};
-$('kind').onchange=updateKind;$('loadRequests').onclick=()=>work(loadRequests);$('period').onsubmit=e=>{e.preventDefault();work(load);};$('branch').onchange=$('from').onchange=$('to').onchange=()=>{++epoch;clear();say('اختر الفترة واضغط عرض التقرير.');};$('search').oninput=journal;
+$('kind').onchange=updateKind;$('loadRequests').onclick=()=>work(loadRequests);$('period').onsubmit=e=>{e.preventDefault();work(load);};$('from').onchange=$('to').onchange=()=>{++epoch;clear();say('اختر الفترة واضغط عرض التقرير.');};$('branch').onchange=()=>{++epoch;drawer.reset();clear();say('اختر الفترة واضغط عرض التقرير.');if(!$('cash').hidden)work(drawer.refresh);};$('search').oninput=journal;
 $('csv').onclick=()=>{if(!report)return;const rows=[['تقرير قيود مستنتجة غير مرحلة', $('branch').value,$('from').value,$('to').value],['Date','Source','Account','Debit JOD','Credit JOD'],...report.entries.flatMap(e=>e.rows.map(r=>[e.date,e.source,accounts[r.account],((r.debit??0)/1000).toFixed(3),((r.credit??0)/1000).toFixed(3)]))];const url=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=el('a','');a.href=url;a.download='CATCH-finance-unposted-'+$('to').value+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 $('xlsx').onclick=()=>{if(!report)return;exportXlsx('CATCH-finance-unposted-'+$('to').value,'Source journal',['Branch','From','To','Date','Source','Account','Debit JOD','Credit JOD'],report.entries.flatMap(e=>e.rows.map(r=>[$('branch').value,$('from').value,$('to').value,e.date,e.source,accounts[r.account],(r.debit??0)/1000,(r.credit??0)/1000])),{moneyColumns:[6,7]});};$('finance-print').onclick=()=>{if(report)window.print();};
-for(const btn of document.querySelectorAll('[data-tab]'))btn.onclick=()=>{for(const b of document.querySelectorAll('[data-tab]')){const active=b===btn;b.setAttribute('aria-selected',String(active));$(b.dataset.tab).hidden=!active;}if(btn.dataset.tab==='approvals')work(loadRequests);};
+for(const btn of document.querySelectorAll('[data-tab]'))btn.onclick=()=>{for(const b of document.querySelectorAll('[data-tab]')){const active=b===btn;b.setAttribute('aria-selected',String(active));$(b.dataset.tab).hidden=!active;}if(btn.dataset.tab==='approvals')work(loadRequests);if(btn.dataset.tab==='cash')work(drawer.refresh);};
 $('login').onclick=()=>signInWithPopup(auth,new GoogleAuthProvider()).catch(e=>say(e.message));$('logout').onclick=()=>signOut(auth);
-onAuthStateChanged(auth,async u=>{++epoch;const stamp=epoch;user=u;member=null;clear();$('login').hidden=!!u;$('logout').hidden=!u;$('workspace').hidden=true;if(!u){say('سجل الدخول بحساب مصرح.');return;}
+onAuthStateChanged(auth,async u=>{++epoch;const stamp=epoch;user=u;member=null;drawer.reset();clear();$('login').hidden=!!u;$('logout').hidden=!u;$('workspace').hidden=true;if(!u){say('سجل الدخول بحساب مصرح.');return;}
  try{const p=(await getDocFromServer(doc(db,'members',u.uid))).data();if(stamp!==epoch)return;if(p?.active!==true)throw Error('الحساب غير مفعل.');member=p;if(!has('branch.read')||!(has('finance.read')||has('finance.write')))throw Error('الحساب لا يملك صلاحية المالية.');
  const bs=owner()?(await getDocsFromServer(query(C('branches'),limit(100)))).docs:await Promise.all((p.branchIds??[]).map(b=>getDocFromServer(D('branches',b))));
  if(stamp!==epoch)return;$('branch').replaceChildren(...bs.filter(r=>r.data()?.active===true&&!r.id.startsWith('pos-test-')).map(r=>new Option(r.data().name||r.id,r.id)));
- if(!$('branch').value)throw Error('لا يوجد فرع فعال.');$('kind').replaceChildren(...Object.entries(kinds).filter(([k])=>canList(k)).map(([k,t])=>new Option(t,k)));updateKind();$('workspace').hidden=false;say('حدد الفترة لعرض السجلات.');
+ if(!$('branch').value)throw Error('لا يوجد فرع فعال.');$('kind').replaceChildren(...Object.entries(kinds).filter(([k])=>canList(k)).map(([k,t])=>new Option(t,k)));updateKind();$('workspace').hidden=false;if(!$('cash').hidden)work(drawer.refresh);say('حدد الفترة لعرض السجلات.');
  }catch(e){if(stamp===epoch)say(e.message);}
 });
