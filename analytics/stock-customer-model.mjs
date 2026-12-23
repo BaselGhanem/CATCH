@@ -135,14 +135,15 @@ function linkedWholesale(s,q){
  return terms.length===lines.length&&lines.every(l=>terms.some(t=>t.sku===l.sku&&t.qty===l.qty&&t.serial===l.serial&&t.unitPrice===l.unitPrice));
 }
 function customersFor(b,sales,schedules,quotes,opts,cashLinks){
- const counts=new Map(),seen=new Set();let verifiedInvoices=0,allInvoices=0,creditInvoices=0,complete=Array.isArray(sales)&&cashLinks!==null;
+ const counts=new Map(),values=new Map(),seen=new Set();let verifiedInvoices=0,allInvoices=0,creditInvoices=0,allValue=0,linkedValue=0,complete=Array.isArray(sales)&&cashLinks!==null;
+ function add(customer,s){const value=saleLines(s).reduce((n,l)=>n+l.total-l.tax,0);verifiedInvoices++;linkedValue+=value;const k=JSON.stringify([b.id,customer]);counts.set(k,(counts.get(k)??0)+1);values.set(k,(values.get(k)??0)+value);}
  for(const s of sales??[]){
-  const k=dateKey(s.at);
-  if(!k||k<opts.from||k>opts.to||!good(s.id)||seen.has(s.id)||!saleLines(s)){complete=false;continue;}
-  seen.add(s.id);allInvoices++;
+  const k=dateKey(s.at),lines=saleLines(s);
+  if(!k||k<opts.from||k>opts.to||!good(s.id)||seen.has(s.id)||!lines){complete=false;continue;}
+  seen.add(s.id);allInvoices++;allValue+=lines.reduce((n,l)=>n+l.total-l.tax,0);
   if(cashFormats.includes(s.format)&&cashLinks?.has(s.id)){const l=cashLinks.get(s.id);if(!exactCashCustomerLink(s,l)){complete=false;continue;}
    const q=quotes?.get(s.id);if(q?.kind==='wholesale'&&(!linkedWholesale(s,q)||q.customerId!==l.customerId)){complete=false;continue;}
-   verifiedInvoices++;const customer=JSON.stringify([b.id,l.customerId]);counts.set(customer,(counts.get(customer)??0)+1);continue;}
+   add(l.customerId,s);continue;}
   // Existing verified wholesale approval is retained for historical sales with no explicit link.
   if(s.format!=='spark-credit-v1'){
    if(quotes!==undefined&&s.pricingQuote===true){
@@ -150,18 +151,17 @@ function customersFor(b,sales,schedules,quotes,opts,cashLinks){
     if(!q){complete=false;continue;}
     if(q.kind==='discount')continue;
     if(!linkedWholesale(s,q)){complete=false;continue;}
-    verifiedInvoices++;const customer=JSON.stringify([b.id,q.customerId]);counts.set(customer,(counts.get(customer)??0)+1);
+    add(q.customerId,s);
    }
    continue;
   }
   creditInvoices++;
   const p=schedules?.get(s.creditId);
   if(!linkedSchedule(s,p)){complete=false;continue;}
-  verifiedInvoices++;const customer=JSON.stringify([b.id,p.customerId]);
-  counts.set(customer,(counts.get(customer)??0)+1);
+  add(p.customerId,s);
  }
  if(cashLinks&&[...cashLinks.keys()].some(id=>!seen.has(id)))complete=false;
- return {complete,allInvoices,creditInvoices,verifiedInvoices,counts};
+ return {complete,allInvoices,creditInvoices,verifiedInvoices,counts,values,allValue,linkedValue};
 }
 function aggregateCustomer(rows,previous){
  const current=rows.map(x=>x.current),prior=rows.map(x=>x.prior);
@@ -172,8 +172,12 @@ function aggregateCustomer(rows,previous){
  const priorCustomers=priorComplete?prior.reduce((n,x)=>n+x.counts.size,0):null;
  const retained=complete&&priorComplete?rows.reduce((n,x)=>n+[...x.prior.counts.keys()].filter(k=>x.current.counts.has(k)).length,0):null;
  const allInvoices=complete?sum(current,'allInvoices'):null,linked=complete?sum(current,'verifiedInvoices'):null;
+ const allValue=complete?sum(current,'allValue'):null,linkedValue=complete?sum(current,'linkedValue'):null;
+ const values=current.flatMap(x=>[...x.values.values()]).sort((a,b)=>b-a),repeatValue=complete?current.reduce((n,x)=>n+[...x.values].filter(([id])=>x.counts.get(id)>=2).reduce((z,[,v])=>z+v,0),0):null;
+ const priorLinkedValue=priorComplete?sum(prior,'linkedValue'):null;
  return {complete,priorComplete:!!priorComplete,allInvoices,linked,creditInvoices:complete?sum(current,'creditInvoices'):null,coverage:allInvoices>0?linked/allInvoices:null,
-  unique,repeat,repeatRate:unique>0?repeat/unique:null,priorCustomers,retained,retentionRate:priorCustomers>0&&retained!=null?retained/priorCustomers:null};
+  allValue,linkedValue,valueCoverage:allValue>0?linkedValue/allValue:null,averageInvoice:linked>0?linkedValue/linked:null,averageCustomer:unique>0?linkedValue/unique:null,repeatValue,repeatValueShare:linkedValue>0?repeatValue/linkedValue:null,top5ValueShare:linkedValue>0?values.slice(0,5).reduce((a,b)=>a+b,0)/linkedValue:null,priorLinkedValue,linkedValueChange:complete&&priorLinkedValue>0?(linkedValue-priorLinkedValue)/priorLinkedValue:null,
+ unique,repeat,repeatRate:unique>0?repeat/unique:null,priorCustomers,retained,retentionRate:priorCustomers>0&&retained!=null?retained/priorCustomers:null};
 }
 export function customerIntelligence(branches,opts,{compare=false,previous=previousPeriod(opts)}={}){
  const rows=branches.map(b=>({branch:b.name,id:b.id,current:customersFor(b,b.sales,b.creditSchedules,b.customerQuotes,opts,b.cashLinks),prior:compare?customersFor(b,b.priorSales,b.priorCreditSchedules,b.priorCustomerQuotes,previous,b.priorCashLinks):null}));

@@ -38,29 +38,37 @@ export function renderInventoryDetail(v,{ar,num,absent,opts,locale,costAllowed=f
    rows.map(x=>[x.branch,opts.from,opts.to,v.today,x.sku,x.name,x.qty,x.net??'Unavailable',x.daily??'Unavailable',x.cover??'Unavailable',x.turnover?.opening??'Unavailable',x.turnover?.average??'Unavailable',x.turnover?.turns??'Unavailable',x.age.young,x.age.medium,x.age.old,x.age.unknown,x.lastMovement??'Unavailable',v.available?'Yes':'Partial source',...(costAllowed?[x.costTurnover?x.costTurnover.opening/1000:'Unavailable',x.costTurnover?x.costTurnover.closing/1000:'Unavailable',x.costTurnover?x.costTurnover.netCost/1000:'Unavailable',x.costTurnover?.turns??'Unavailable']:[])]),{rtl:locale==='ar'});
  };
 }
-export function renderCustomerDetail(v,{ar,num,absent,opts,locale,compare}){
+export function renderCustomerDetail(v,{ar,num,absent,opts,locale,compare,money}){
  const target=byId('customer-intelligence'),button=byId('export-customer-detail');
  target.replaceChildren();button.disabled=!v?.complete&&!v?.rows?.some(x=>x.complete);
  if(!v)return;
- const f=n=>n==null?absent():num(n),p=n=>percent(n,num,absent),cards=make('div',null,'insight-minis');
+ const f=n=>n==null?absent():num(n),p=n=>percent(n,num,absent),m=n=>n==null?absent():money(n),cards=make('div',null,'insight-minis');
  cards.append(
  mini(ar('فواتير بهوية موثقة','Invoices linked to CRM'),f(v.linked),ar('من '+f(v.allInvoices)+' فاتورة | تغطية '+p(v.coverage),'Of '+f(v.allInvoices)+' invoices | coverage '+p(v.coverage))),
  mini(ar('عملاء موثقون','Identified customers'),f(v.unique),ar('عميل واحد لكل فرع','Distinct customer in each branch')),
  mini(ar('شراء مكرر','Repeat purchase'),p(v.repeatRate),ar(f(v.repeat)+' عميل لديه فاتورتان او اكثر','Customers with 2+ invoices: '+f(v.repeat))),
  mini(ar('احتفاظ مقارنة بالفترة السابقة','Prior-period retention'),p(v.retentionRate),ar('العملاء العائدون '+f(v.retained)+' من '+f(v.priorCustomers),'Returning '+f(v.retained)+' of '+f(v.priorCustomers))));
- target.append(cards,make('p',ar('تحتسب فواتير الاجل المثبتة وفواتير البيع النقدي ذات ربط العميل الموثق. لا تمثل كافة عملاء المتجر؛ تستثنى الفواتير غير المربوطة والاستبدال. نحسب نشاط الفاتورة المثبتة، وليس دفعات الاقساط او الطلبات المعلقة.','Includes verified CRM-linked cash invoices and confirmed credit schedules. This is not all-store retention: unlinked cash and exchange receipts are not counted. Counts are posted invoice activity, not payments or approval requests.'),'muted'));
+ const valueCards=make('div',null,'insight-minis');
+ valueCards.append(
+ mini(ar('قيمة فواتير العملاء الموثقين','Identified customer invoice value'),m(v.linkedValue),ar('قبل المرتجع ودون الضريبة | تغطية القيمة ','Before returns, ex tax | value coverage ')+p(v.valueCoverage)),
+ mini(ar('متوسط فاتورة مرتبطة','Average linked invoice'),m(v.averageInvoice),ar('القيمة ÷ عدد الفواتير المرتبطة','Value / identified invoices')),
+ mini(ar('متوسط قيمة العميل','Average customer invoice value'),m(v.averageCustomer),ar('قيمة الفواتير لكل عميل موثق','Invoice value per identified customer')),
+ mini(ar('قيمة العملاء المتكررين','Repeat buyer value share'),p(v.repeatValueShare),ar('حصة من قيمة الفواتير الموثقة','Share of identified invoice value')),
+ mini(ar('تركيز اكبر 5 عملاء','Top 5 customer concentration'),p(v.top5ValueShare),ar('لا تعرض الاسماء او المعرفات','No names or IDs shown')),
+ mini(ar('تغير قيمة العملاء الموثقين','Identified invoice value change'),p(v.linkedValueChange),ar('مقارنة الفترة السابقة المكافئة','Against equal-length prior period')));
+ target.append(cards,valueCards,make('p',ar('تحتسب فواتير الاجل المثبتة وفواتير البيع النقدي ذات ربط العميل الموثق. لا تمثل كافة عملاء المتجر؛ تستثنى الفواتير غير المربوطة والاستبدال. نحسب نشاط الفاتورة المثبتة، وليس دفعات الاقساط او الطلبات المعلقة.','Includes verified CRM-linked cash invoices and confirmed credit schedules. This is not all-store retention: unlinked cash and exchange receipts are not counted. Counts are posted invoice activity, not payments or approval requests.'),'muted'));
  if(v.includesWholesale)target.append(make('p',ar('تتضمن هذه النظرة ايضا فواتير الجملة ذات التسعيرة المعتمدة المرتبطة بهوية عميل، عند تحقق المصدر.','This owner view also includes verified customer-linked approved wholesale invoices.'),'muted'));
  if(!v.complete)target.append(make('p',ar('بيانات الفواتير او ارتباطات العملاء غير مكتملة، لذلك اخفينا ارقام النطاق غير الموثوق.','Invoice or customer link data is incomplete, so unverified aggregate values are unavailable.'),'insight-warning'));
  if(!compare)target.append(make('p',ar('للاحتفاظ، اختر مقارنة الفترة السابقة من الفلاتر ثم حمل البيانات.','To compute retention, enable previous-period comparison and reload data.'),'muted'));
  else if(!v.priorComplete)target.append(make('p',ar('الفترة السابقة غير مكتملة؛ لا يمكن حساب الاحتفاظ منها.','Previous-period sources are incomplete; retention cannot be calculated.'),'insight-warning'));
  else target.append(make('p',ar('الفترة السابقة المكافئة: ','Equal-length prior period: ')+v.previous.from+' — '+v.previous.to,'muted'));
- const headers=[ar('الفرع','Branch'),ar('الفواتير','Invoices'),ar('مرتبطة','Linked'),ar('تغطية','Coverage'),ar('العملاء','Customers'),ar('كرروا الشراء','Repeat buyers'),ar('تكرار %','Repeat %'),ar('عملاء سابقون','Prior buyers'),ar('عادوا','Returned'),ar('احتفاظ %','Retention %')];
+ const headers=[ar('الفرع','Branch'),ar('الفواتير','Invoices'),ar('مرتبطة','Linked'),ar('تغطية','Coverage'),ar('العملاء','Customers'),ar('كرروا الشراء','Repeat buyers'),ar('تكرار %','Repeat %'),ar('عملاء سابقون','Prior buyers'),ar('عادوا','Returned'),ar('احتفاظ %','Retention %'),ar('قيمة مرتبطة','Linked value'),ar('تغطية القيمة','Value coverage'),ar('متوسط الفاتورة','Avg invoice'),ar('تركيز اكبر 5','Top 5 share')];
  const rows=[{branch:ar('الاجمالي','Total'),...v},...v.rows];
- target.append(table(headers,rows.map(x=>[x.branch,f(x.allInvoices),f(x.linked),p(x.coverage),f(x.unique),f(x.repeat),p(x.repeatRate),f(x.priorCustomers),f(x.retained),p(x.retentionRate)])));
+ target.append(table(headers,rows.map(x=>[x.branch,f(x.allInvoices),f(x.linked),p(x.coverage),f(x.unique),f(x.repeat),p(x.repeatRate),f(x.priorCustomers),f(x.retained),p(x.retentionRate),m(x.linkedValue),p(x.valueCoverage),m(x.averageInvoice),p(x.top5ValueShare)])));
  button.onclick=()=>{
   const val=x=>x==null?'Unavailable':x,rate=x=>x==null?'Unavailable':x*100;
   exportXlsx('CATCH-customer-intelligence-'+opts.from+'-'+opts.to,'Identified customers',
-   ['Branch','From','To','Prior from','Prior to','Invoices','Verified CRM-linked invoices','Coverage %','Identified customers','Repeat buyers','Repeat %','Prior customers','Retained buyers','Retention %','Scope'],
-   rows.map(x=>[x.branch,opts.from,opts.to,v.previous?.from??'Not loaded',v.previous?.to??'Not loaded',val(x.allInvoices),val(x.linked),rate(x.coverage),val(x.unique),val(x.repeat),rate(x.repeatRate),val(x.priorCustomers),val(x.retained),rate(x.retentionRate),'Posted credit sales and owner-authorized marked wholesale when available; branch/customer pair; no customer IDs or names']),{rtl:locale==='ar'});
+   ['Branch','From','To','Prior from','Prior to','Invoices','Verified CRM-linked invoices','Coverage %','Identified customers','Repeat buyers','Repeat %','Prior customers','Retained buyers','Retention %','All invoice value ex tax JOD','Linked invoice value ex tax JOD','Value coverage %','Average linked invoice JOD','Average customer invoice value JOD','Repeat buyer value share %','Top 5 value share %','Prior linked invoice value JOD','Linked value change %','Scope'],
+   rows.map(x=>[x.branch,opts.from,opts.to,v.previous?.from??'Not loaded',v.previous?.to??'Not loaded',val(x.allInvoices),val(x.linked),rate(x.coverage),val(x.unique),val(x.repeat),rate(x.repeatRate),val(x.priorCustomers),val(x.retained),rate(x.retentionRate),val(x.allValue==null?null:x.allValue/1000),val(x.linkedValue==null?null:x.linkedValue/1000),rate(x.valueCoverage),val(x.averageInvoice==null?null:x.averageInvoice/1000),val(x.averageCustomer==null?null:x.averageCustomer/1000),rate(x.repeatValueShare),rate(x.top5ValueShare),val(x.priorLinkedValue==null?null:x.priorLinkedValue/1000),rate(x.linkedValueChange),'Verified CRM-linked cash/credit and authorized wholesale invoices; pre-return ex-tax invoice value; branch/customer pair; no customer IDs or names']),{rtl:locale==='ar'});
  };
 }

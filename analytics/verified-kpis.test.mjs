@@ -5,9 +5,13 @@ const opts={from:'2026-12-01',to:'2026-12-23'},at='2026-12-22T12:00:00+03:00',en
 const p={id:'i1',technicianUid:'tech1',qualityEventId:'q',deliveryEventId:'d',assignmentVersion:1,qualityAt:at,deliveredAt:end,at:end};
 const b={id:'main',name:'Main',technicianEvidence:[p],lifecycles:new Map([['i1',{state:'delivered',lastEventId:'d',updatedAt:end}],['i2',{state:'delivered',lastEventId:'d2',updatedAt:end}]])};
 let x=technicianIntelligence([b],opts);
-assert.deepEqual(x.totals,{delivered:2,verified:1,unattributed:1});assert.equal(x.rows[0].avgHours,24);
+assert.deepEqual(x.totals,{delivered:2,verified:1,unattributed:1,medianHours:24,p90Hours:24,within24:1,over48:0});assert.equal(x.rows[0].avgHours,24);
 assert.equal(technicianIntelligence([{...b,technicianEvidence:[{...p,deliveryEventId:'wrong'}]}],opts).totals,null);
 assert.equal(technicianIntelligence([{...b,technicianEvidence:null}],opts).available,false);
+const durations=[0,24,49,72],proofs=durations.map((hours,i)=>({...p,id:'j'+i,qualityEventId:'q'+i,deliveryEventId:'d'+i,qualityAt:new Date(+new Date(end)-hours*3600000),deliveredAt:end,at:end}));
+const more=technicianIntelligence([{...b,technicianEvidence:proofs,lifecycles:new Map(proofs.map(r=>[r.id,{state:'delivered',lastEventId:r.deliveryEventId,updatedAt:end}]))}],opts);
+assert.equal(more.totals.medianHours,36.5);assert.equal(more.totals.p90Hours,72);assert.equal(more.totals.within24,2);assert.equal(more.totals.over48,2);assert.equal(more.rows[0].avgHours,36.25);
+const empty=technicianIntelligence([{...b,technicianEvidence:[],lifecycles:new Map()}],opts);assert.equal(empty.totals.medianHours,null);assert.equal(empty.totals.p90Hours,null);
 const s={id:'sale',format:'spark-v1',actor:'staff',at,sku:'A',qty:2,serial:null,costVersion:'C',unitPrice:1000,tax:0,total:2000};
 const ret={id:'ret',format:'return-spark-v1',saleId:'sale',sku:'A',qty:1,beforeQty:0,total:1000,condition:'sellable',costVersion:'C',at:end};
 const inv={id:'A',productId:'A',qty:4,costVersion:'C',openedAt:opened,updatedAt:end,lastSaleId:s.id,lastReturnId:ret.id};

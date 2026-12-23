@@ -10,10 +10,10 @@ import {renderProfitability} from './profitability-ui.mjs?v=1';
 import {recordedValuation} from './valuation-model.mjs?v=valuation1';
 import {renderValuation} from './valuation-ui.mjs?v=valuation1';
 import {dateKey,deriveSales,stock,repairs,saleLines,DAY} from './model.mjs?v=basket3';
-import {inventoryIntelligence,customerIntelligence,previousPeriod} from './stock-customer-model.mjs?v=cashlink1';
-import {technicianIntelligence} from './technician-model.mjs?v=verified2';
-import {renderTechnicianDetail} from './technician-ui.mjs?v=verified2';
-import {renderInventoryDetail,renderCustomerDetail} from './stock-customer-ui.mjs?v=cashlink1';
+import {inventoryIntelligence,customerIntelligence,previousPeriod} from './stock-customer-model.mjs?v=customer-value1';
+import {technicianIntelligence} from './technician-model.mjs?v=duration3';
+import {renderTechnicianDetail} from './technician-ui.mjs?v=duration3';
+import {renderInventoryDetail,renderCustomerDetail} from './stock-customer-ui.mjs?v=customer-value1';
 const app=initializeApp({apiKey:'AIzaSyAkLxyX9UOCk7AwwMdGiZ8ITiR_rKrFfmA',authDomain:'catch-262b5.firebaseapp.com',projectId:'catch-262b5',appId:'1:596446097181:web:d54fac69ddafa0d9273bf4'}),auth=getAuth(app),db=fs.getFirestore(app);
 const $=id=>document.getElementById(id),root=['erp','catchmobile'],col=(...p)=>fs.collection(db,...root,...p),ref=(...p)=>fs.doc(db,...root,...p),ar=(a,b)=>locale==='ar'?a:b;
 let locale='ar',theme='light',gen=0,member=null,branches=[],loaded=null,stop=null,report=null,currentStoreMode=false,currentStoreData=null;
@@ -132,7 +132,7 @@ function render(){
  const valuation=valuationAllowed()?recordedValuation(loaded.data,opts):null;
  $('valuation-panel').hidden=!valuation;if(valuation)renderValuation(valuation,{ar,num,money,absent,opts,locale,asOf:loaded.asOf,stockAllowed:valuationStockAllowed()});
  if(inv)renderInventoryDetail(inv,{ar,num,absent,opts,locale,costAllowed:grants('cost.read')&&grants('profit.read'),money});
- if(customers)renderCustomerDetail(customers,{ar,num,absent,opts,locale,compare:loaded.compare});
+ if(customers)renderCustomerDetail(customers,{ar,num,absent,opts,locale,compare:loaded.compare,money});
  const profitability=grants('sales.read')&&grants('profit.read')&&grants('cost.read')?salesProfitability(loaded.data,opts):null;
  $('profitability-panel').hidden=!profitability;if(profitability)renderProfitability(profitability,{ar,num,money,absent,opts,locale});
  const tech=technicianAnalyticsAllowed()?technicianIntelligence(loaded.data,opts):null;
@@ -178,7 +178,7 @@ $('filters').onsubmit=async e=>{e.preventDefault();const g=++gen,from=$('from').
  }if(!selected.length)return;if(selected.length>3){status(ar('اختر فرعا واحدا لتقليل القراءات','Select one branch to reduce reads'));return;}
  const button=$('filters').querySelector('button');button.disabled=true;status(ar('جاري تحميل البيانات من Firebase...','Reading data from Firebase...'));
  try{const data=[];for(const b of selected){if(g!==gen)return;data.push(await readBranch(b,from,to,compare));}if(g!==gen)return;
-  const names=new Map();if(member.role==='owner'){try{const actors=[...new Set(data.flatMap(b=>[...b.originals.values()].map(v=>v.actor)))].filter(x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x));if(actors.length<=80)await Promise.all(actors.map(async id=>{try{const doc=await fs.getDocFromServer(fs.doc(db,'members',id));if(doc.exists()&&doc.data().name)names.set(id,doc.data().name);}catch{}}));}catch{}}
+  const names=new Map();if(member.role==='owner'){try{const actors=[...new Set(data.flatMap(b=>[...[...b.originals.values()].map(v=>v.actor),...(b.technicianEvidence??[]).map(v=>v.technicianUid)]))].filter(x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x));if(actors.length<=80)await Promise.all(actors.map(async id=>{try{const doc=await fs.getDocFromServer(fs.doc(db,'members',id));if(doc.exists()&&doc.data().name)names.set(id,doc.data().name);}catch{}}));}catch{}}
   if(g!==gen)return;loaded={data,from,to,names,compare,asOf:dateKey(new Date())};controls();$('report').hidden=false;render();status(ar('تم تحديث البيانات من الخادم','Data refreshed from server'));
  }catch(e){if(g===gen)status(ar('تعذر تحميل البيانات. تحقق من الاتصال والصلاحيات.','Unable to load data. Check connection and permissions.'));}finally{button.disabled=false;}
 };

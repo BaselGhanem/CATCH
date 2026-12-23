@@ -37,7 +37,8 @@ const customerBranch={...base,sales:[a,b,s],creditSchedules:new Map([[aa.id,aa],
 let z=customerIntelligence([customerBranch],opts,{compare:true});
 assert.deepEqual(previousPeriod(opts),{from:'2026-11-08',to:'2026-11-30'});
 assert.equal(z.unique,1);assert.equal(z.repeat,1);assert.equal(z.repeatRate,1);assert.equal(z.linked,2);assert.equal(z.allInvoices,3);assert.equal(z.coverage,2/3);assert.equal(z.priorCustomers,2);assert.equal(z.retained,1);assert.equal(z.retentionRate,.5);
-z=customerIntelligence([{...customerBranch,creditSchedules:new Map([[aa.id,aa]])}],opts,{compare:true});assert.equal(z.complete,false);assert.equal(z.repeatRate,null);assert.equal(z.retentionRate,null);
+assert.equal(z.allValue,6000);assert.equal(z.linkedValue,4000);assert.equal(z.valueCoverage,2/3);assert.equal(z.averageInvoice,2000);assert.equal(z.averageCustomer,4000);assert.equal(z.repeatValueShare,1);assert.equal(z.top5ValueShare,1);assert.equal(z.priorLinkedValue,4000);assert.equal(z.linkedValueChange,0);
+z=customerIntelligence([{...customerBranch,creditSchedules:new Map([[aa.id,aa]])}],opts,{compare:true});assert.equal(z.complete,false);assert.equal(z.repeatRate,null);assert.equal(z.retentionRate,null);assert.equal(z.linkedValue,null);assert.equal(z.averageCustomer,null);
 z=customerIntelligence([{...customerBranch,creditSchedules:new Map([[aa.id,{...aa,receiptId:'wrong'}],[bb.id,bb]])}],opts);assert.equal(z.complete,false);assert.equal(z.linked,null);
 z=customerIntelligence([customerBranch],opts);assert.equal(z.repeatRate,1);assert.equal(z.retentionRate,null);assert.equal(z.previous,null);
 z=customerIntelligence([{...customerBranch,sales:[s],creditSchedules:new Map()}],opts);assert.equal(z.complete,true);assert.equal(z.linked,0);assert.equal(z.coverage,0);assert.equal(z.repeatRate,null);
