@@ -13,3 +13,14 @@ python3 tests/verify-rule-scope.py /tmp/before-catch.rules firestore.rules
 ```
 
 Use the existing sequential Firestore emulator suites before release. Publish the FULL consolidated file through Firebase Console, not the old version or a partial section. No migration or data write is required.
+
+## Compact publication variant
+
+When Firebase Console still fails to publish despite local compilation, use the generated `firestore.publish.rules`. It preserves every potentially granting condition at its exact document path, all 280 helper bodies and function calls (mechanically renamed), and removes only 85 unconditional false grants, which cannot confer or revoke access under Firestore's OR semantics. The readable `firestore.rules` remains the source of truth.
+
+Regenerate and verify together after each change, then run both emulator suites against the generated file in an isolated checkout:
+```bash
+python3 tests/build-publish-rules.py firestore.rules firestore.publish.rules
+python3 tests/verify-publish-rules.py firestore.rules firestore.publish.rules
+```
+The compact version is 116,945 UTF-8 bytes rather than 159,575. It passed the two sequential emulator suites (12 + 6 tests). This source-size reduction does not prove that the production compiled executable is under Firebase's separate limit; confirm the active version in the Firebase Console. No Firestore data or field names are changed.
