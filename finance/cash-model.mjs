@@ -1,6 +1,6 @@
 import {classifyExchangeSources} from './exchange-reversal-model.mjs';
 import {isCreditReturn} from '../payments/credit-refund-model.mjs';
-import {validRepairPayment} from './repair-finance-model.mjs?v=20261223-3';
+import {validRepairPayment,isRepairRefund} from './repair-finance-model.mjs?v=repairrefund1';
 import {validSettlement} from './settlements-model.mjs?v=basket3';
 const channels=['cash','card','cliq'];
 const valid=n=>Number.isSafeInteger(n)&&n>=0&&n<=Number.MAX_SAFE_INTEGER;
@@ -16,7 +16,7 @@ export function reconcile(session,{sales=[],collections=[],expenses=[],returns=[
  const inflows={cash:0,card:0,cliq:0},outflows={cash:0,card:0,cliq:0},invoice={cash:0,card:0,cliq:0},payment={cash:0,card:0,cliq:0};
  const scoped=rows=>rows.filter(r=>r.actor===session.actor);
  const safeAdd=(o,k,n)=>{if(!channels.includes(k)||!valid(n)||!valid(o[k]+n))throw Error('سجل تسوية غير صالح.');o[k]+=n;};
- const repairIn={cash:0,card:0,cliq:0};let refundReview=0;const supplierOut={cash:0,card:0,cliq:0},refundOut={cash:0,card:0,cliq:0},transferOut={cash:0,card:0,cliq:0},transferIn={cash:0,card:0,cliq:0},payrollOut={cash:0,card:0,cliq:0};
+ const repairIn={cash:0,card:0,cliq:0},repairOut={cash:0,card:0,cliq:0};let refundReview=0;const supplierOut={cash:0,card:0,cliq:0},refundOut={cash:0,card:0,cliq:0},transferOut={cash:0,card:0,cliq:0},transferIn={cash:0,card:0,cliq:0},payrollOut={cash:0,card:0,cliq:0};
  for(const s of scoped(sales)){
   if(!['spark-v1','spark-v2','spark-v3','spark-credit-v1','spark-exchange-v1'].includes(s.format)||!s.paid||!channels.every(k=>valid(s.paid[k]))||!valid(s.total))throw Error('فاتورة غير مدعومة ضمن الجلسة.');
   const tender=channels.reduce((n,k)=>n+s.paid[k],0);
@@ -24,7 +24,7 @@ export function reconcile(session,{sales=[],collections=[],expenses=[],returns=[
   for(const k of channels)safeAdd(invoice,k,s.paid[k]);
  }
  for(const p of scoped(collections)){if(!valid(p.amount)||p.amount<=0)throw Error('سند تحصيل غير صالح.');safeAdd(payment,p.method,p.amount);}
- for(const p of scoped(repairPayments)){if(!validRepairPayment(p))throw Error('سند قبض صيانة غير صالح.');safeAdd(repairIn,p.method,p.amount);safeAdd(inflows,p.method,p.amount);}
+ for(const p of scoped(repairPayments)){if(!validRepairPayment(p))throw Error('سند قبض صيانة غير صالح.');if(isRepairRefund(p)){safeAdd(repairOut,p.method,p.amount);safeAdd(outflows,p.method,p.amount);}else {safeAdd(repairIn,p.method,p.amount);safeAdd(inflows,p.method,p.amount);}}
  for(const p of scoped(expenses)){if(!valid(p.amount)||p.amount<=0)throw Error('سند صرف غير صالح.');safeAdd(outflows,p.method,p.amount);}
  for(const p of scoped(supplierPayments)){if(!valid(p.amount)||p.amount<=0)throw Error('سند دفع مورد غير صالح.');safeAdd(supplierOut,p.method,p.amount);safeAdd(outflows,p.method,p.amount);}
  for(const p of scoped(payrollPayments)){if(!valid(p.amount)||p.amount<=0||![...channels,'bank'].includes(p.method))throw Error('سند راتب غير صالح.');if(p.method!=='bank'){safeAdd(payrollOut,p.method,p.amount);safeAdd(outflows,p.method,p.amount);}}
@@ -46,5 +46,5 @@ export function reconcile(session,{sales=[],collections=[],expenses=[],returns=[
  const observed=session.state==='closed'?session.counted:null;
  if(observed&&!channels.every(k=>valid(observed[k])))throw Error('قيم جرد غير صالحة.');
  const variance=observed?Object.fromEntries(channels.map(k=>[k,observed[k]-expected[k]])):null;
- return {invoice,payment,inflows,outflows,supplierOut,refundOut,transferOut,transferIn,payrollOut,repairIn,expected,observed,variance,refundReview,counts:{sales:scoped(sales).length,collections:scoped(collections).length,repairPayments:scoped(repairPayments).length,expenses:scoped(expenses).length,supplierPayments:scoped(supplierPayments).length,returns:scoped(returns).length}};
+ return {invoice,payment,inflows,outflows,supplierOut,refundOut,transferOut,transferIn,payrollOut,repairIn,repairOut,expected,observed,variance,refundReview,counts:{sales:scoped(sales).length,collections:scoped(collections).length,repairPayments:scoped(repairPayments).filter(x=>!isRepairRefund(x)).length,repairRefunds:scoped(repairPayments).filter(isRepairRefund).length,expenses:scoped(expenses).length,supplierPayments:scoped(supplierPayments).length,returns:scoped(returns).length}};
 }

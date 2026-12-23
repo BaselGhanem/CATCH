@@ -81,7 +81,7 @@ export async function mountRepairParts({container,fs,db,branch,intakeId,uid,writ
    }
    parts.append(row);
   }
-  warr.append($e('h4','كفالة خدمة الصيانة'),$e('p','القبول يسجل قرار المطالبة فقط. لا يصدر بدلا او يرجع مالا.'));
+  warr.append($e('h4','كفالة خدمة الصيانة'),$e('p','القبول يسجل قرار المطالبة فقط. للصرف المالي افتح قبض وصرف الصيانة في المالية بعد اعتماد المطالبة وتسديد الصيانة بالكامل.'));
   if(!warranty.exists()&&lead&&write&&stage==='delivered')form(warr,'اصدار كفالة الخدمة',[['service','الخدمة المغطاة',300],['terms','شروط التغطية',300],['days','عدد الايام',3]],async d=>{
    await fs.setDoc(warranty.ref,{service:d.service,terms:d.terms,days:asInt(d.days,1,365),actor:uid,issuedAt:time()});return 'تم اصدار الكفالة.';
   });

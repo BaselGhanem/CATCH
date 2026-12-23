@@ -60,12 +60,14 @@ function linkedTasks(selected,raw){
  known('purchasing','purchase-returned-balances',ids('procPostedReceipts').map(id=>sub('procReturnedBalances',id)),'من سندات الاستلام المقروءة فقط');
  known('purchasing','supplier-paid-balances',ids('procPostedReceipts').map(id=>sub('supplierPaidBalances',id)),'من سندات الاستلام المقروءة فقط');
  known('repairs','repair-photos',ids('repairIntakes').flatMap(id=>['front','back','after'].map(slot=>sub('repairIntakes',id,'photos',slot))),'من الاستلامات المقروءة، الخانات الثلاث المعروفة فقط');
- known('repairs','repair-refund-authorizations',records('repairPaymentReceipts').filter(x=>!x.data.refundOf).map(x=>sub('repairRefundAuthorizations',x.id)),'من سندات القبض المقروءة فقط؛ قد لا تكون الميزة متاحة في الاصدار');
+ known('repairs','repair-refund-authorizations',records('repairPaymentReceipts').filter(x=>!x.data.refundOf).map(x=>sub('repairRefundAuthorizations',x.id)),'من سندات القبض المقروءة فقط');
  known('repairs','repair-quote-responses',records('repairLifecycleQuotes').map(x=>sub('portalUsers',x.data.customerUid,'quoteResponses',x.id)),'ردود عروض الصيانة المعروفة فقط؛ قد ترفض قواعد خصوصية البوابة قراءة المالك');
  if(selected.includes('repairs'))for(const id of ids('repairLifecycles'))if(validId(id))out.push(planList('repairs',sub('repairLifecycles',id,'events')));
  known('finance','cash-session-heads',[...new Set(records('cashSessions').map(x=>x.data.actor))].map(id=>sub('cashSessionHeads',id)),'من الجلسات المقروءة فقط');
  known('finance','payroll-month-locks',records('payrollDrafts').map(x=>validId(x.data.employee)&&validId(x.data.month)?root+'/payrollMonthLocks/'+x.data.employee+'_'+x.data.month:null),'مفاتيح الرواتب المحتملة؛ لا يضمن اكتشاف كل الاقفال');
  // For get-only IMEI registry, derive only known device IDs. Registry can hold former/other branch devices not discoverable here.
+ known('inventory','cost-expense-locks',records('costAdjustmentMovements').filter(x=>validId(x.data.expenseId)).map(x=>sub('costExpenseLocks',x.data.expenseId)),'من حركات التكلفة المقروءة فقط');
+ known('inventory','landed-receipt-locks',records('costAdjustmentMovements').filter(x=>x.data.kind==='freight'&&validId(x.data.sourceId)).map(x=>sub('landedReceiptLocks',x.data.sourceId)),'من حركات مصروفات الاستلام المقروءة فقط');
  known('inventory','imei-registry',ids('devices').filter(x=>/^\d{15}$/.test(x)).map(x=>root+'/imeiRegistry/'+x),'من ارقام الاجهزة المقروءة فقط');
  return out;
 }

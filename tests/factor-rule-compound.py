@@ -68,7 +68,7 @@ for key,rows in sorted(groups.items(),key=lambda p:benefit(p[1]),reverse=True):
  for lo,hi,xs in rows:
   if any(lo<end and hi>start for start,end in used+[(a,b) for a,b,_ in rows2]):continue
   rows2.append((lo,hi,xs))
- if len(rows2)<2 or benefit(rows2)<5:continue
+ if len(rows2)<2 or benefit(rows2)<-15:continue
  n='__compound'+str(len(defs)); params=['x'+str(i) for i in range(len(rows2[0][2]))]
  def render(xs):return re.sub(r'@(\d+)',lambda m:xs[int(m[1])],key)
  defs[n]='function '+n+'('+','.join(params)+'){return '+render(params)+';}'

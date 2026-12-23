@@ -23,7 +23,7 @@ for mat in re.finditer(pat,m):
  groups[(f,op,g or '')].append((mat.start(),mat.end(),x,y))
 defs={};inverse={};changes=[]
 for key,rows in sorted(groups.items()):
- if len(rows)<4:continue
+ if len(rows)<3:continue
  f,op,g=key;n='__fieldTest'+str(len(defs));right='y'+('.'+g if g else '')
  defs[n]='function '+n+'(x,y){return x.'+f+op+right+';}';inverse[n]=key
  for a,b,x,y in rows:changes.append((a,b,n+'('+x+','+y+')'))

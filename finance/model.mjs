@@ -1,7 +1,7 @@
 import {classifyExchangeSources,verifiedExchangeCost} from './exchange-reversal-model.mjs';
 import {isCreditReturn,validCreditReturn} from '../payments/credit-refund-model.mjs';
 import {allocatedTerms} from '../payments/installment-model.mjs?v=advanced1';
-import {repairMoney,repairKey,validRepairPayment} from './repair-finance-model.mjs?v=20261223-3';
+import {repairMoney,repairKey,validRepairPayment,isRepairRefund} from './repair-finance-model.mjs?v=repairrefund1';
 import {validSettlement} from './settlements-model.mjs?v=basket3';
 const money = n => Number.isSafeInteger(n) && n >= 0;
 const dayFormatter = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Amman',year:'numeric',month:'2-digit',day:'2-digit'});
@@ -9,7 +9,7 @@ export const localDay = d => {const x=Object.fromEntries(dayFormatter.formatToPa
 export const dayOf = x => localDay(x.toDate?.()??new Date(x));
 export const accounts = {
  bank:'بنك (حركات موثقة)',cash:'نقد',card:'بطاقات قيد التسوية',cliq:'CliQ قيد التسوية',receivable:'ذمم عملاء',inventory:'المخزون',tax:'ضريبة مبيعات',revenue:'مبيعات',returns:'مردودات المبيعات',
- cogs:'تكلفة المبيعات',refund:'مردودات مستحقة التسوية',supplier:'مشتريات مستحقة المطابقة',wip:'قطع صيانة قيد التسوية',repairDue:'ذمم صيانة موثقة',repairBilled:'مقابل صيانة قبل فصل الضريبة',opening:'ارصدة افتتاحية قيد المطابقة',expense:'مصاريف تشغيلية',payroll:'صافي رواتب مدفوعة (موثقة)'
+ cogs:'تكلفة المبيعات',refund:'مردودات مستحقة التسوية',supplier:'مشتريات مستحقة المطابقة',wip:'قطع صيانة قيد التسوية',repairDue:'ذمم صيانة موثقة',repairBilled:'مقابل صيانة قبل فصل الضريبة',repairWarrantyRefund:'بدل كفالة صيانة مدفوع',opening:'ارصدة افتتاحية قيد المطابقة',expense:'مصاريف تشغيلية',payroll:'صافي رواتب مدفوعة (موثقة)'
 };
 export const methods=['cash','card','cliq'];
 const supported=new Set(['spark-v1','spark-v2','spark-v3','spark-credit-v1','spark-exchange-v1']);
@@ -21,7 +21,7 @@ function purchaseCost(line,costs){
  const total=c.costFils*line.qty;return money(total)?total:null;
 }
 export function project({sales=[],returns=[],purchases=[],purchaseReturns=[],parts=[],opened=[],expenses=null,collections=null,supplierPayments=null,settlements=null,payrollPayments=null,repairCharges=null,repairPayments=null,costs=new Map(),originals=new Map(),costAllowed=false,exchangeReversals=[],exchangeParents=exchangeReversals,exchangePayouts=[],exchangeIssues=[]}){
- const summary={sales:0,returns:0,tax:0,returnTax:0,net:0,cash:0,card:0,cliq:0,credit:0,trade:0,cogs:0,returnedCost:0,purchase:0,purchaseReturns:0,repairParts:0,opening:0,invoiceCount:0,refundsToReconcile:0,expenses:expenses===null?null:0,collected:collections===null?null:0,supplierPaid:supplierPayments===null?null:0,refundPaid:settlements===null?null:0,transferred:settlements===null?null:0,payrollPaid:payrollPayments===null?null:0,repairBilled:repairCharges===null?null:0,repairCollected:repairPayments===null?null:0};
+ const summary={sales:0,returns:0,tax:0,returnTax:0,net:0,cash:0,card:0,cliq:0,credit:0,trade:0,cogs:0,returnedCost:0,purchase:0,purchaseReturns:0,repairParts:0,opening:0,invoiceCount:0,refundsToReconcile:0,expenses:expenses===null?null:0,collected:collections===null?null:0,supplierPaid:supplierPayments===null?null:0,refundPaid:settlements===null?null:0,transferred:settlements===null?null:0,payrollPaid:payrollPayments===null?null:0,repairBilled:repairCharges===null?null:0,repairCollected:repairPayments===null?null:0,repairRefunded:repairPayments===null?null:0};
  const entries=[],issues=[];
  summary.exchangeReversed=0;summary.exchangeRefundDue=0;summary.exchangeRefundPaid=0;summary.exchangeTradeReturned=0;let missingCosts=0,missingReturnTax=0,invalidSales=0,invalidReturns=0;
  const add=(source,date,desc,debits,credits)=>{
@@ -114,9 +114,9 @@ export function project({sales=[],returns=[],purchases=[],purchaseReturns=[],par
  }
  if(repairPayments!==null){
   for(const d of repairPayments){
-   if(!repairKey(d.id)||!validRepairPayment(d)){summary.repairCollected=null;bad(d.id,'قبض صيانة غير مكتمل');continue;}
-   if(summary.repairCollected!==null)summary.repairCollected+=d.amount;
-   add('REPAIR-PAY/'+d.id,dayOf(d.at),'قبض صيانة '+d.intakeId,{[d.method]:d.amount},{repairDue:d.amount});
+   if(!repairKey(d.id)||!validRepairPayment(d)){summary.repairCollected=null;summary.repairRefunded=null;bad(d.id,'حركة صيانة غير مكتملة');continue;}
+   if(isRepairRefund(d)){if(summary.repairRefunded!==null)summary.repairRefunded+=d.amount;add('REPAIR-REFUND/'+d.id,dayOf(d.at),'بدل كفالة لسند '+d.refundOf,{repairWarrantyRefund:d.amount},{[d.method]:d.amount});}
+   else {if(summary.repairCollected!==null)summary.repairCollected+=d.amount;add('REPAIR-PAY/'+d.id,dayOf(d.at),'قبض صيانة '+d.intakeId,{[d.method]:d.amount},{repairDue:d.amount});}
   }
  }
  if(payrollPayments!==null){

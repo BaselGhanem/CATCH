@@ -19,7 +19,7 @@ let c=reconcile({actor:'cashier',openingCash:1000,state:'open'},{repairPayments:
 assert.equal(project({repairPayments:[{...p,approvedBy:'cashier'}]}).summary.repairCollected,null);
 assert.equal(project({repairCharges:[],repairPayments:[]}).summary.repairCollected,0);
 assert.equal(project({repairCharges:null,repairPayments:null}).summary.repairCollected,null);
-const past=repairReceivablesAsOf([q],[p],'2026-12-22',dayOf);assert.deepEqual(past.totals,{amount:10000,paid:4000,remaining:6000});
+const past=repairReceivablesAsOf([q],[p],'2026-12-22',dayOf);assert.deepEqual(past.totals,{amount:10000,paid:4000,refunded:0,remaining:6000});
 assert.throws(()=>repairReceivablesAsOf([q],[p,p],'2026-12-22',dayOf));
 assert.throws(()=>repairReceivablesAsOf([],[p],'2026-12-22',dayOf));
 console.log('Repair billing/payment model tests passed');

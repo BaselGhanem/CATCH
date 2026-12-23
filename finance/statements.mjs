@@ -1,5 +1,5 @@
 import {isCreditReturn} from '../payments/credit-refund-model.mjs';
-import {agePlan,dayOf,methods} from './model.mjs?v=operations1';
+import {agePlan,dayOf,methods} from './model.mjs?v=repairrefund1';
 const num=n=>Number.isSafeInteger(n)&&n>=0;
 const id=s=>typeof s==='string'&&s.length>0;
 const date=(v,asOf)=>{const d=dayOf(v);if(!/^\d{4}-\d{2}-\d{2}$/.test(d)||d>asOf)throw Error('تاريخ مستند غير مطابق للفترة');return d;};
@@ -41,6 +41,6 @@ export function periodStatement(result,profitAllowed){
  // This is a sales-only contribution; repair income, payroll and unposted items are excluded.
  const contribution=margin!==null&&s.expenses!==null&&complete&&!s.capitalizedCostUnreconciled?margin-s.expenses:null;
  const tender=['cash','card','cliq','bank'].map(k=>{const t=result.totals[k]??{debit:0,credit:0};return {account:k,inflow:t.debit,outflow:t.credit,net:t.debit-t.credit};});
- const cashCoverage=complete&&[s.expenses,s.collected,s.supplierPaid,s.refundPaid,s.transferred,s.payrollPaid,s.repairCollected].every(v=>Number.isSafeInteger(v));
+ const cashCoverage=complete&&[s.expenses,s.collected,s.supplierPaid,s.refundPaid,s.transferred,s.payrollPaid,s.repairCollected,s.repairRefunded].every(v=>Number.isSafeInteger(v));
  return {netSales:s.net,cost:margin===null?null:s.cogs-s.returnedCost,margin,expenses:s.expenses,payrollPaid:s.payrollPaid,contribution,capitalizedCostUnreconciled:!!s.capitalizedCostUnreconciled,tender,cashCoverage};
 }

@@ -1,0 +1,23 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {refundRepairTerms,repairReceivablesAsOf} from './repair-finance-model.mjs';
+import {project,dayOf} from './model.mjs';
+import {reconcile} from './cash-model.mjs';
+import {tenderEvidence} from './reconciliation-model.mjs';
+const q={id:'job',quoteId:'q',amount:10000,actor:'owner',at:new Date('2026-12-21T08:00:00Z')};
+const p={id:'rp-a',intakeId:'job',amount:4000,method:'cash',actor:'cashier',approvedBy:'manager',at:new Date('2026-12-21T09:00:00Z')};
+const p2={...p,id:'rp-b',amount:6000,method:'card'};
+const r={...p,id:'rr-rp-a',refundOf:'rp-a',intentId:'rf-a',at:new Date('2026-12-22T10:00:00Z')};
+test('exact refund, no renewed receivable, source based aging and cash evidence',()=>{
+ assert.throws(()=>refundRepairTerms(q,{paid:4000},p,p.id));assert.throws(()=>refundRepairTerms(q,{paid:10000},r,r.id));
+ assert.deepEqual(refundRepairTerms(q,{paid:10000},p,p.id),{intakeId:'job',amount:4000,method:'cash',refundOf:'rp-a'});
+ const past=repairReceivablesAsOf([q],[p,p2],'2026-12-21',dayOf);assert.equal(past.totals.refunded,0);assert.equal(past.totals.remaining,0);
+ const current=repairReceivablesAsOf([q],[p,p2,r],'2026-12-22',dayOf);assert.deepEqual(current.totals,{amount:10000,paid:10000,refunded:4000,remaining:0});
+ assert.throws(()=>repairReceivablesAsOf([q],[p,p2,{...r,amount:4001}],'2026-12-22',dayOf));
+ assert.throws(()=>repairReceivablesAsOf([q],[p,p2,r,r],'2026-12-22',dayOf));
+ const report=project({repairCharges:[q],repairPayments:[p,p2,r],expenses:[],collections:[],supplierPayments:[],settlements:[],payrollPayments:[]});
+ assert.equal(report.summary.repairCollected,10000);assert.equal(report.summary.repairRefunded,4000);assert.equal(report.summary.net,0);
+ assert.equal(report.totals.repairDue.debit-report.totals.repairDue.credit,0);assert.equal(report.totals.repairWarrantyRefund.debit,4000);assert.equal(tenderEvidence(report,'cash').outflow,4000);
+ const cash=reconcile({actor:'cashier',openingCash:1000,state:'open'},{repairPayments:[p,p2,r]});
+ assert.equal(cash.repairOut.cash,4000);assert.equal(cash.expected.cash,1000);assert.equal(cash.expected.card,6000);
+});

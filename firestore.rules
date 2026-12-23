@@ -3372,21 +3372,53 @@ service cloud.firestore {
       function rfinPaid(id) {
         return exists(rfinBalance(id)) ? get(rfinBalance(id)).data.paid : 0;
       }
+      function rfinRefundAuth(sourceId) {
+        return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/repairRefundAuthorizations/$(sourceId);
+      }
+      function rfinApproveRefund(id,o,n) {
+        let p = rfinRefundAuth(o.refundOf);
+        return !exists(p) && rfinRoom(o)
+          && getAfter(p).data == {'intentId':id,'approvedBy':n.decidedBy,'at':request.time};
+      }
+      function rfinAuthNew(sourceId,d) {
+        let p = rfinIntent(d.intentId);
+        let i = getAfter(p).data;
+        return refId(d.intentId) && get(p).data.status == 'pending' && i.status == 'approved'
+          && i.actor != request.auth.uid && i.refundOf == sourceId && i.decidedBy == request.auth.uid
+          && i.decidedAt == request.time && d == {'intentId':d.intentId,'approvedBy':request.auth.uid,'at':request.time};
+      }
+      function rfinRefundRoom(d) {
+        let s = get(rfinReceipt(d.refundOf)).data;
+        let claim = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/repairWarrantyClaims/$(d.intakeId)).data;
+        return refId(d.refundOf) && d.refundOf.size() <= 125 && !('refundOf' in s)
+          && s.intakeId == d.intakeId && s.amount == d.amount && s.method == d.method
+          && claim.status == 'approved' && claim.decidedBy != claim.actor
+          && rfinPaid(d.intakeId) == get(rfinCharge(d.intakeId)).data.amount
+          && !exists(rfinReceipt('rr-'+d.refundOf));
+      }
       function rfinRoom(d) {
         return sparkMoney(d.amount) && d.amount > 0
-          && rfinPaid(d.intakeId) + d.amount <= get(rfinCharge(d.intakeId)).data.amount;
+          && ('refundOf' in d ? rfinRefundRoom(d) : rfinPaid(d.intakeId) + d.amount <= get(rfinCharge(d.intakeId)).data.amount);
+      }
+      function rfinRefundPost(id,d) {
+        let i = get(rfinIntent(d.intentId)).data;
+        return refId(d.intentId) && id == 'rr-'+i.refundOf && i.status == 'approved'
+          && i.actor == request.auth.uid && i.decidedBy != i.actor && rfinRoom(i)
+          && get(rfinRefundAuth(i.refundOf)).data.intentId == d.intentId
+          && d == {'intakeId':i.intakeId,'amount':i.amount,'method':i.method,'refundOf':i.refundOf,
+            'intentId':d.intentId,'actor':i.actor,'approvedBy':i.decidedBy,'at':request.time};
       }
       function rfinPost(id,d) {
         let i = get(rfinIntent(id)).data;
         let t = getAfter(rfinBalance(i.intakeId)).data;
-        return i.status == 'approved' && i.actor == request.auth.uid && i.decidedBy != i.actor
+        return !id.matches('^rr-.*$') && !('refundOf' in i) && i.status == 'approved' && i.actor == request.auth.uid && i.decidedBy != i.actor
           && d == {'intakeId':i.intakeId,'amount':i.amount,'method':i.method,'actor':i.actor,'approvedBy':i.decidedBy,'at':request.time}
           && rfinRoom(i) && t.paid == rfinPaid(i.intakeId)+i.amount && t.lastId == id && t.at == request.time;
       }
       function rfinAdvance(id,old,d) {
         let p = rfinReceipt(d.lastId);
         let r = getAfter(p).data;
-        return refId(d.lastId) && !exists(p) && r.intakeId == id && r.actor == request.auth.uid && r.at == request.time
+        return refId(d.lastId) && !exists(p) && !('refundOf' in r) && r.intakeId == id && r.actor == request.auth.uid && r.at == request.time
           && d == {'paid':old+r.amount,'lastId':d.lastId,'at':request.time};
       }
       match /repairCharges/{id} {
@@ -3398,17 +3430,23 @@ service cloud.firestore {
         allow get: if rfinAccess('own');
         allow list: if rfinAccess('own');
         allow create: if rfinAccess('write') && refId(id)
-          && request.resource.data.keys().hasOnly(['intakeId','amount','method','reason','actor','at','status','decidedBy','decidedAt','decisionReason'])
+          && request.resource.data.keys().hasOnly(['intakeId','amount','method','reason','actor','at','status','decidedBy','decidedAt','decisionReason','refundOf'])
           && opened(request.resource.data) && refId(request.resource.data.intakeId)
-          && request.resource.data.method in ['cash','card','cliq'] && rfinRoom(request.resource.data);
+          && request.resource.data.method in ['cash','card','cliq'] && rfinRoom(request.resource.data)
+          && (!('refundOf' in request.resource.data) || !exists(rfinRefundAuth(request.resource.data.refundOf)));
         allow update: if (rfinAccess('review') && resource.data.actor != request.auth.uid
-          && decided(resource.data,request.resource.data,['approved','rejected']))
+          && decided(resource.data,request.resource.data,['approved','rejected'])
+          && (!('refundOf' in resource.data) || request.resource.data.status != 'approved' || rfinApproveRefund(id,resource.data,request.resource.data)))
           || (rfinAccess('write') && resource.data.actor == request.auth.uid && decided(resource.data,request.resource.data,['cancelled']));
       }
+      match /repairRefundAuthorizations/{id} {
+        allow get: if rfinAccess('finance');
+        allow create: if rfinAccess('review') && refId(id) && rfinAuthNew(id,request.resource.data);
+      }
       match /repairPaymentReceipts/{id} {
-        allow get: if rfinAccess('own');
+        allow get: if rfinAccess('own') || (rfinAccess('write') && 'refundOf' in resource.data && get(rfinReceipt(resource.data.refundOf)).data.actor == request.auth.uid);
         allow list: if rfinAccess('own');
-        allow create: if rfinAccess('write') && refId(id) && rfinPost(id,request.resource.data);
+        allow create: if rfinAccess('write') && refId(id) && ('refundOf' in request.resource.data ? rfinRefundPost(id,request.resource.data) : rfinPost(id,request.resource.data));
       }
       match /repairPaymentBalances/{id} {
         allow get: if rfinAccess('finance');

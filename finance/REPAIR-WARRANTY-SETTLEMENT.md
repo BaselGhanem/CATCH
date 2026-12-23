@@ -1,0 +1,9 @@
+# Actual repair warranty settlement (Spark)
+
+Finance > "قبض وصرف الصيانة", using the existing authenticated repair finance tab and existing repair service warranty claim.
+
+- Approved delivered-service warranty claim, exact accepted charge fully collected. Request covers entire original collection receipt and its original tender (cash/card/CliQ); multiple original receipts can each be independently refunded once.
+- Independent finance approval atomically creates immutable source-specific `repairRefundAuthorizations/{sourceReceiptId}` lock. Other concurrent proposals cannot become actual payout authorizations. Rejected/cancelled unapproved proposals may be retried under fresh references.
+- Only request actor records actual external payout. The immutable deterministic `repairPaymentReceipts/rr-{sourceReceiptId}` refers to approved intent and original receipt. Single payout per source caps cumulative refund at actual collections. No automatic provider transfer, no reopening customer debt or changing source intake, charge, balance, warranty, payroll or sales. Historical aging and ledger/drawer show gross collection and warranty payouts separately, without assuming tax.
+- Partial refund within a receipt, discretionary non-warranty refund, and refund of unpaid/partly paid repair are excluded. A permanently approved authorization cannot be reassigned or cancelled; if recorder becomes unavailable, owner-assisted accounting review is needed. Physical cash/bank payouts outside the app cannot be verified by software. Never pay twice.
+- Local synthetic checks cover wrong amount, method, branch, claim state, partial collection, non-existing source, no self approval, concurrent approval attempts, deterministic immutable one-time payout, forged balance change, refund-of-refund and source-backed aging; no production data touched.

@@ -1,6 +1,6 @@
 import {exchangeCoverage} from './exchange-coverage.mjs';
 import {doc,collection,query,where,orderBy,limit,getDocFromServer,getDocsFromServer,runTransaction,serverTimestamp,Timestamp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
-import {fils,reconcile} from './cash-model.mjs?v=basket3';
+import {fils,reconcile} from './cash-model.mjs?v=repairrefund1';
 const $=id=>document.getElementById(id), el=(tag,txt)=>{const e=document.createElement(tag);e.textContent=txt;return e;};
 const money=n=>new Intl.NumberFormat('en-JO',{minimumFractionDigits:3,maximumFractionDigits:3}).format(n/1000)+' JOD';
 const time=t=>t?.toDate?.().toLocaleString('en-GB',{timeZone:'Asia/Amman'})??'—';
@@ -47,9 +47,9 @@ export function bindCash({db,identity,can,run,notify}){
   catch(err){if(valid(t))$('cashEvidence').replaceChildren(el('p','لم تكتمل المطابقة؛ لا يتم اظهار رصيد ناقص. '+err.message));return;}
   if(!valid(t))return;selected=d;
   const card=$('cashEvidence');card.replaceChildren(el('h3','مطابقة '+(d.label??d.actor)),el('p',time(from)+' — '+(to?time(to):'الآن (مؤقت)')));
-  const wrap=el('div','');wrap.className='finance-table';const tbl=el('table','');const head=el('tr','');head.append(...['وسيلة الدفع','افتتاحي','فواتير','تحصيل اقساط','قبض صيانة','مصروفات','رواتب مدفوعة','دفعات موردين','صرف مردودات','تحويل خارج','تحويل داخل','المتوقع من المصادر','المعدود','الفرق'].map(x=>el('th',x)));tbl.append(head);
-  for(const [k,label] of [['cash','نقد'],['card','بطاقة'],['cliq','CliQ']]){const r=el('tr','');r.append(...[label,k==='cash'?money(d.openingCash):'—',money(data.invoice[k]),money(data.payment[k]),money(data.repairIn[k]),money(data.outflows[k]-data.supplierOut[k]-data.refundOut[k]-data.transferOut[k]-data.payrollOut[k]),money(data.payrollOut[k]),money(data.supplierOut[k]),money(data.refundOut[k]),money(data.transferOut[k]),money(data.transferIn[k]),money(data.expected[k]),data.observed?money(data.observed[k]):'—',data.variance?money(data.variance[k]):'—'].map(x=>el('td',x)));tbl.append(r);}
-  wrap.append(tbl);card.append(wrap,el('p','عدد الفواتير '+data.counts.sales+' | التحصيل '+data.counts.collections+' | قبض الصيانة '+data.counts.repairPayments+' | المصروفات '+data.counts.expenses+' | دفعات الموردين '+data.counts.supplierPayments+' | قيمة مردودات موظف الجلسة '+money(data.refundReview)));
+  const wrap=el('div','');wrap.className='finance-table';const tbl=el('table','');const head=el('tr','');head.append(...['وسيلة الدفع','افتتاحي','فواتير','تحصيل اقساط','قبض صيانة','صرف كفالة','مصروفات','رواتب مدفوعة','دفعات موردين','صرف مردودات','تحويل خارج','تحويل داخل','المتوقع من المصادر','المعدود','الفرق'].map(x=>el('th',x)));tbl.append(head);
+  for(const [k,label] of [['cash','نقد'],['card','بطاقة'],['cliq','CliQ']]){const r=el('tr','');r.append(...[label,k==='cash'?money(d.openingCash):'—',money(data.invoice[k]),money(data.payment[k]),money(data.repairIn[k]),money(data.repairOut[k]),money(data.outflows[k]-data.repairOut[k]-data.supplierOut[k]-data.refundOut[k]-data.transferOut[k]-data.payrollOut[k]),money(data.payrollOut[k]),money(data.supplierOut[k]),money(data.refundOut[k]),money(data.transferOut[k]),money(data.transferIn[k]),money(data.expected[k]),data.observed?money(data.observed[k]):'—',data.variance?money(data.variance[k]):'—'].map(x=>el('td',x)));tbl.append(r);}
+  wrap.append(tbl);card.append(wrap,el('p','عدد الفواتير '+data.counts.sales+' | التحصيل '+data.counts.collections+' | قبض الصيانة '+data.counts.repairPayments+' | صرف كفالة '+data.counts.repairRefunds+' | المصروفات '+data.counts.expenses+' | دفعات الموردين '+data.counts.supplierPayments+' | قيمة مردودات موظف الجلسة '+money(data.refundReview)));
   card.append(el('p','الفرق مقارنة بالسجلات التي تحمل نفس منفذ العملية ووقت الجلسة. يخصم صرف المردودات والتحويلات الموثقة فقط؛ لا يشمل رسوم وتسويات البنك غير المسجلة. لا يمثل اغلاق دفتر الاستاذ.'));
   if(d.state==='closed'&&!d.reviewedBy&&d.actor!==t.uid&&can('reviewCash')){
    const btn=el('button','توثيق مراجعة الجرد');btn.onclick=()=>run(async()=>{

@@ -26,7 +26,7 @@ for m in re.finditer(pattern,s):
  key=(m[2],m[3],v.canonical(m[4]));matches.append((m.start(),m.end(),v.canonical(m[1]),key));freq[key]+=1
 # Only patterns repeated at least 6 times; short boolean fields warrant
 # sharing if very frequent, others mostly actor/time/status comparisons.
-selected={k for k,n in freq.items() if n>=4}
+selected={k for k,n in freq.items() if n>=2}
 names={key:'__scalarTest'+str(i) for i,key in enumerate(sorted(selected))}
 helpers={name:'function '+name+'(x){return x.'+key[0]+key[1]+key[2]+';}' for key,name in names.items()}
 inverse={name:key for key,name in names.items()}

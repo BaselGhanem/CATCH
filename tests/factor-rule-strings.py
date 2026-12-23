@@ -10,7 +10,7 @@ original=Path(sys.argv[1]).read_text();s=original
 matches=[m for m in re.finditer(v.LITERALS,s) if re.fullmatch(r"'[A-Za-z0-9_.-]{9,}'",m.group())]
 freq=collections.Counter(m.group() for m in matches)
 # Conservative estimate of savings from one shared string: helper overhead and calls.
-selected={lit for lit,n in freq.items() if (len(lit)-6)*(n-1)>45 and n>=4}
+selected={lit for lit,n in freq.items() if (len(lit)-6)*(n-1)>30 and n>=3}
 names={lit:'__ruleString'+str(i) for i,lit in enumerate(sorted(selected))}
 for n in names.values():assert not re.search(r'\b'+n+r'\b',v.masked(original))
 for m in reversed(matches):
