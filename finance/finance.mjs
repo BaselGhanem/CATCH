@@ -1,0 +1,123 @@
+import {exportXlsx} from '../exports/xlsx.mjs';
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
+import {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
+import {getFirestore,doc,collection,getDocFromServer,getDocsFromServer,query,where,limit,addDoc,runTransaction,serverTimestamp,Timestamp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
+import {requestExpense,postExpense,expenseCategories,expenseMethods} from './expenses.mjs';
+import {project,agePlan,localDay,dayOf,accounts,csvCell} from './model.mjs';
+const app=initializeApp({apiKey:'AIzaSyAkLxyX9UOCk7AwwMdGiZ8ITiR_rKrFfmA',authDomain:'catch-262b5.firebaseapp.com',projectId:'catch-262b5',appId:'1:596446097181:web:d54fac69ddafa0d9273bf4'}),auth=getAuth(app),db=getFirestore(app);
+const $=id=>document.getElementById(id),root=['erp','catchmobile'],D=(...p)=>doc(db,...root,...p),C=(...p)=>collection(db,...root,...p),B=(b,...p)=>D('branches',b,...p),BC=(b,...p)=>C('branches',b,...p);
+const money=n=>n==null?'غير متاح':new Intl.NumberFormat('en-JO',{minimumFractionDigits:3,maximumFractionDigits:3}).format(n/1000)+' JOD';
+const say=t=>$('status').textContent=t, el=(t,text)=>{const e=document.createElement(t);e.textContent=text;return e;};
+const owner=()=>member?.role==='owner',has=x=>owner()||member?.permissions?.includes(x)===true;
+const today=localDay(new Date());$('from').value=today.slice(0,8)+'01';$('to').value=today;
+let user=null,member=null,epoch=0,report=null,busy=false;
+const store=()=>({uid:user?.uid,b:$('branch').value,revision:epoch});
+const valid=t=>t.uid===user?.uid&&t.b===$('branch').value&&t.revision===epoch;
+function clear(){report=null;for(const id of ['kpis','coverage','issues','journalRows','balance','agedRows','reqRows'])$(id).replaceChildren();$('csv').disabled=true;$('xlsx').disabled=true;}
+function table(parent,headers,rows){
+ parent.replaceChildren();if(!rows.length){parent.append(el('p','لا توجد سجلات مطابقة.'));return;}
+ const wrap=el('div','');wrap.className='finance-table';const t=el('table',''),head=el('thead',''),hr=el('tr',''),body=el('tbody','');
+ hr.append(...headers.map(h=>el('th',h)));head.append(hr);
+ for(const row of rows){const r=el('tr','');r.append(...row.map(v=>el('td',v??'')));body.append(r);}
+ t.append(head,body);wrap.append(t);parent.append(wrap);
+}
+function journal(){if(!report)return;const q=$('search').value.trim().toLowerCase();
+ table($('journalRows'),['التاريخ','المرجع','الحساب','مدين','دائن'],report.entries.flatMap(e=>e.rows.map(r=>[e.date,e.source,accounts[r.account],r.debit?money(r.debit):'',r.credit?money(r.credit):''])).filter(r=>r.join(' ').toLowerCase().includes(q)));
+}
+function show(result,coverage,age,agingFailures){
+ report=result; const s=result.summary;
+ const rows=[['فواتير الفترة',s.invoiceCount],['اجمالي الفواتير شامل الضريبة',money(s.sales)],['المردودات المسجلة',money(s.returns)],['صافي المبيعات قبل الضريبة',money(s.net)],['نقد الفواتير',money(s.cash)],['بطاقات الفواتير',money(s.card)],['CliQ الفواتير',money(s.cliq)],['ذمم جديدة',money(s.credit)],['مردودات للتسوية',money(s.refundsToReconcile)],['قيمة الاستبدال العينية',money(s.trade)],['مصروفات مسجلة ومدفوعة',money(s.expenses)]];
+ if(has('cost.read'))rows.push(['تكلفة المبيعات المتاحة',money(s.cogs)],['تكلفة المردود الصالح المتاحة',money(s.returnedCost)]);if(has('cost.read')&&has('profit.read'))rows.push(['مجمل الربح من البيع',money(s.gross)]);if(has('cost.read')&&has('purchase.read'))rows.push(['مشتريات مستلمة',money(s.purchase)],['مردودات مشتريات',money(s.purchaseReturns)]);
+ for(const [a,b] of rows){const d=el('div','');d.className='finance-kpi';d.append(el('span',a),el('strong',b));$('kpis').append(d);}
+ $('coverage').replaceChildren(...coverage.map(t=>el('li',t)));
+ $('issues').replaceChildren(...(result.issues.length?result.issues:['لا توجد استثناءات في المصادر المقروءة.']).map(t=>el('li',t)));
+ table($('balance'),['الحساب','مدين','دائن','صافي مدين (سالب = دائن)'],Object.entries(result.totals).map(([k,r])=>[accounts[k],money(r.debit),money(r.credit),money(r.debit-r.credit)]));
+ journal();$('csv').disabled=false;$('xlsx').disabled=false;
+ table($('agedRows'),['مرجع الفاتورة','اصل الذمة','مدفوع','متبقي','غير مستحق','1-30 يوم','31-60 يوم','61-90 يوم','+90 يوم'],age.map(({id,...r})=>[id,...['principal','paid','outstanding','current','days30','days60','days90','over90'].map(k=>money(r[k]))]));
+ if(agingFailures.length)$('agedRows').prepend(el('p','لم يتوفر رصيد '+agingFailures.length+' خطة؛ لم يتم احتسابها. لا تعني البيانات غير المتاحة صفرا.'));
+}
+const loadRows=async(b,name,from,to)=>{
+ // UTC guard band; actual date selection is performed using Asia/Amman calendar day.
+ const low=Timestamp.fromMillis(Date.parse(from)-86400000),high=Timestamp.fromMillis(Date.parse(to)+172800000);
+ const snap=await getDocsFromServer(query(BC(b,name),where('at','>=',low),where('at','<',high),limit(501)));
+ if(snap.size>500)throw Error('الفترة تتجاوز 500 سجل في '+name+'؛ اختر فترة اقصر لتجنب تقرير ناقص.');
+ return snap.docs.map(x=>({...x.data(),id:x.id})).filter(d=>dayOf(d.at)>=from&&dayOf(d.at)<=to);
+};
+async function mapConcurrent(keys,fn){const out=new Map();for(let i=0;i<keys.length;i+=12){const chunk=keys.slice(i,i+12);const vals=await Promise.allSettled(chunk.map(fn));vals.forEach((r,j)=>{if(r.status==='fulfilled'&&r.value!==undefined)out.set(chunk[j],r.value);});}return out;}
+async function load(){
+ const t=store(),from=$('from').value,to=$('to').value,b=t.b;
+ clear(); if(!b||!from||!to||from>to)throw Error('حدد الفترة بشكل صحيح.');
+ if(!has('finance.read')||!has('sales.read')){say('عرض التقرير يحتاج صلاحيات المالية والمبيعات.');return;}
+ say('جاري قراءة السجلات التشغيلية من الخادم...');
+ const [sales,returns]=await Promise.all([loadRows(b,'salesReceipts',from,to),loadRows(b,'approvedReturns',from,to)]);
+ const expenses=await loadRows(b,'expenseReceipts',from,to).catch(e=>{if(e.code==='permission-denied')return null;throw e;});
+ const originals=new Map(sales.map(s=>[s.id,s]));
+ const missing=[...new Set(returns.map(r=>r.saleId).filter(id=>!originals.has(id)))];
+ for(const [id,d] of await mapConcurrent(missing,async id=>(await getDocFromServer(B(b,'salesReceipts',id))).data()))originals.set(id,d);
+ const costAllowed=has('cost.read'),readProc=costAllowed&&has('purchase.read'),readRepair=costAllowed&&has('repair.read');
+ const [purchases,purchaseReturns,parts,opened]=await Promise.all([readProc?loadRows(b,'procPostedReceipts',from,to):[],readProc?loadRows(b,'procPostedReturns',from,to):[],readRepair?loadRows(b,'repairPartIssues',from,to):[],owner()?loadRows(b,'openingRecords',from,to):[]]);
+ const refs=costAllowed?[...new Set([...sales.flatMap(s=>s.format==='spark-v2'?[s.a?.costVersion,s.b?.costVersion]:[s.costVersion]),...returns.map(r=>r.costVersion),...parts.map(p=>p.costVersion)].filter(x=>typeof x==='string'&&x))]:[];
+ const costs=await mapConcurrent(refs,async id=>(await getDocFromServer(B(b,'costVersions',id))).data());
+ const creditIds=sales.filter(s=>s.format==='spark-credit-v1').map(s=>s.id);
+ const aged=await mapConcurrent(creditIds,async id=>{
+  const [p,x]=await Promise.all(['installmentSchedules','installmentBalances'].map(k=>getDocFromServer(B(b,k,id))));if(!p.exists()||p.data().receiptId!==id)throw Error('missing');
+  return agePlan(p.data(),x.data()?.paid??0,localDay(new Date()));
+ });
+ if(!valid(t))return;
+ const coverage=['الفترة حسب توقيت عمان. عدد السجلات: فواتير '+sales.length+'، مردودات '+returns.length+'.','يشمل المقابل النقدي للفاتورة فقط، لا يشمل التحصيل اللاحق او تسوية البنك او المصروفات غير المثبتة.','المردود غير الصالح لا يرجع تكلفة للمخزون.','القيود لا ترحل تلقائيا؛ المستندات غير المغطاة لا تعتبر صفرا.'];
+ coverage.push(expenses===null?'مصدر المصاريف غير متاح؛ لا يعرض صفر على انه رصيد.':'مصروفات مدفوعة: '+expenses.length+' سند مستقل معتمد.');
+ coverage.push(readProc?'المشتريات: '+purchases.length+' استلام، '+purchaseReturns.length+' مردود. التسوية مع المورد لم تثبت بعد.':'مصادر المشتريات لا تدخل التقرير لصلاحية الحساب.');
+ coverage.push(readRepair?'صرف الصيانة: '+parts.length+' حركة. لا يمثل ايراد صيانة.':'مصادر الصيانة غير متاحة للحساب.');
+ coverage.push(costAllowed?'تكاليف البيع من مراجع التكلفة الثابتة.':'تكاليف وارباح غير متاحة لهذا الحساب.');
+ show(project({sales,returns,expenses,purchases,purchaseReturns,parts,opened,costs,originals,costAllowed}),coverage,[...aged].map(([id,r])=>({id,...r})),creditIds.filter(id=>!aged.has(id)));say('تم عرض سجلات الفرع الفعلية.');
+}
+const kinds={cash_open:'فتح صندوق',cash_close:'اغلاق صندوق',cash_transfer:'تحويل بين الحسابات',expense_request:'اعتماد مصروف',payment_voucher:'سند قبض او صرف',account_reconcile:'مطابقة حساب',journal_adjustment:'طلب تسوية قيد',period_close:'اغلاق فترة',supplier_payment:'طلب دفع مورد',payroll_run:'مسير رواتب',commission_run:'مسير عمولات'};
+const canOpen=k=>owner()||(has('finance.write')&&!['payroll_run','commission_run'].includes(k)&&(k!=='supplier_payment'||has('cost.read')));
+const reviewer=k=>owner()||(member?.role==='branch_manager'&&has('finance.read')&&['cash_open','cash_close','expense_request'].includes(k));
+const canList=k=>reviewer(k)||canOpen(k);
+$('expenseCategory').replaceChildren(...Object.entries(expenseCategories).map(([k,v])=>new Option(v,k)));
+$('expenseMethod').replaceChildren(...Object.entries(expenseMethods).map(([k,v])=>new Option(v,k)));
+function updateKind(){const k=$('kind').value,isExpense=k==='expense_request';$('reqForm').hidden=!canOpen(k);$('expenseFields').hidden=!isExpense;$('expenseAmount').required=isExpense;$('reference').maxLength=isExpense?80:128;$('reqRows').replaceChildren();}
+async function loadRequests(){
+ const t=store(),k=$('kind').value;
+ if(!canList(k)){say('لا يوجد وصول الى هذه الطلبات للحساب.');return;}
+ const filter=[where('kind','==',k),...(reviewer(k)?[]:[where('actor','==',t.uid)])];
+ const snap=await getDocsFromServer(query(BC(t.b,'operationRequests'),...filter,limit(100)));
+ const expenseDetails=k==='expense_request'?await mapConcurrent(snap.docs.map(x=>x.id),async id=>(await getDocFromServer(B(t.b,'expenseIntents',id))).data()):new Map();
+ const posted=k==='expense_request'?await mapConcurrent([...expenseDetails.keys()],async id=>(await getDocFromServer(B(t.b,'expenseReceipts',id))).data()):new Map();
+ if(!valid(t)||k!==$('kind').value)return;
+ const rows=snap.docs.sort((a,b)=>(b.data().at?.seconds??0)-(a.data().at?.seconds??0));
+ $('reqRows').replaceChildren();
+ for(const row of rows){const d=row.data(),article=el('article',''),status={pending:'بانتظار',approved:'موافق عليه - غير مرحل',rejected:'مرفوض',cancelled:'ملغى'};
+ const intent=expenseDetails.get(row.id),receipt=posted.get(row.id);
+ article.append(el('strong',(intent?.reference??d.reference)+' | '+(receipt?'مصروف مسجل':status[d.status]??'غير معروف')),el('p',d.reason));
+ if(k==='expense_request')article.append(el('p',intent?money(intent.amount)+' | '+expenseCategories[intent.category]+' | '+expenseMethods[intent.method]:'طلب قديم او غير مرتبط بتفاصيل مصروف ثابتة؛ لا يمكن تسجيله.'));
+ if(intent&&d.actor===t.uid&&canOpen(k)&&d.status==='approved'&&!receipt){
+ const button=el('button','تسجيل المصروف المدفوع');button.type='button';button.onclick=()=>work(async()=>{if(!valid(t)||k!==$('kind').value)return;if(!confirm('هل تم صرف '+money(intent.amount)+' فعليا بالطريقة المحددة؟ سيتم تسجيل المصروف مرة واحدة.'))return;await postExpense(db,t.b,t.uid,row.id);if(valid(t)){say('سجل سند المصروف. لا يتم تحويل المال من النظام.');await loadRequests();}});article.append(button);
+ }
+ if(d.decisionReason)article.append(el('p',d.decisionReason));
+ const choose=(label,status)=>{const button=el('button',label);button.type='button';button.onclick=()=>work(async()=>{if(!valid(t)||k!==$('kind').value)return;const reason=prompt('سبب القرار (بدون بيانات حساسة)')?.trim();if(!reason||reason.length>300)return;
+ await runTransaction(db,async tx=>{const ref=B(t.b,'operationRequests',row.id),x=(await tx.get(ref)).data();if(x?.status!=='pending'||x.kind!==k||x.actor!==d.actor)throw Error('حالة الطلب تغيرت.');tx.update(ref,{status,decidedBy:t.uid,decidedAt:serverTimestamp(),decisionReason:reason});});say('تم حفظ القرار فقط، دون ترحيل.');await loadRequests();});article.append(button);};
+ if(d.status==='pending'){if(d.actor===t.uid)choose('الغاء الطلب','cancelled');else if(reviewer(k)){if(k!=='expense_request'||intent)choose('اعتماد الطلب','approved');choose('رفض الطلب','rejected');}}
+ $('reqRows').append(article);
+ }
+ if(!rows.length)$('reqRows').append(el('p','لا توجد طلبات.'));
+ if(snap.size===100)$('reqRows').prepend(el('p','عرض اول 100 طلب مطابق فقط.'));
+}
+async function work(f){if(busy)return;busy=true;const stamp=epoch;try{await f();}catch(e){if(stamp===epoch)say(e.code==='permission-denied'?'لا توجد صلاحية للسجل المطلوب. راجع اعدادات الحساب.':e.message);}finally{busy=false;}}
+$('reqForm').onsubmit=e=>{e.preventDefault();work(async()=>{const t=store(),k=$('kind').value,reference=$('reference').value.trim(),reason=$('reason').value.trim();if(!canOpen(k)||!t.uid||!t.b||!/^([A-Za-z0-9_.-]){1,128}$/.test(reference)||['.','..'].includes(reference)||!reason||reason.length>300)throw Error('راجع المرجع والسبب.');
+ if(k==='expense_request'){await requestExpense(db,t.b,t.uid,{reference,description:reason,amount:$('expenseAmount').value,category:$('expenseCategory').value,method:$('expenseMethod').value});}
+ else await addDoc(BC(t.b,'operationRequests'),{kind:k,reference,reason,actor:t.uid,at:serverTimestamp(),status:'pending',decidedBy:null,decidedAt:null,decisionReason:null});if(valid(t)){$('reqForm').reset();say('سجل طلب الاعتماد دون ترحيل مبلغ.');await loadRequests();}
+ });};
+$('kind').onchange=updateKind;$('loadRequests').onclick=()=>work(loadRequests);$('period').onsubmit=e=>{e.preventDefault();work(load);};$('branch').onchange=$('from').onchange=$('to').onchange=()=>{++epoch;clear();say('اختر الفترة واضغط عرض التقرير.');};$('search').oninput=journal;
+$('csv').onclick=()=>{if(!report)return;const rows=[['تقرير قيود مستنتجة غير مرحلة', $('branch').value,$('from').value,$('to').value],['Date','Source','Account','Debit JOD','Credit JOD'],...report.entries.flatMap(e=>e.rows.map(r=>[e.date,e.source,accounts[r.account],((r.debit??0)/1000).toFixed(3),((r.credit??0)/1000).toFixed(3)]))];const url=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=el('a','');a.href=url;a.download='CATCH-finance-unposted-'+$('to').value+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+$('xlsx').onclick=()=>{if(!report)return;exportXlsx('CATCH-finance-unposted-'+$('to').value,'Source journal',['Branch','From','To','Date','Source','Account','Debit JOD','Credit JOD'],report.entries.flatMap(e=>e.rows.map(r=>[$('branch').value,$('from').value,$('to').value,e.date,e.source,accounts[r.account],(r.debit??0)/1000,(r.credit??0)/1000])),{moneyColumns:[6,7]});};$('finance-print').onclick=()=>{if(report)window.print();};
+for(const btn of document.querySelectorAll('[data-tab]'))btn.onclick=()=>{for(const b of document.querySelectorAll('[data-tab]')){const active=b===btn;b.setAttribute('aria-selected',String(active));$(b.dataset.tab).hidden=!active;}if(btn.dataset.tab==='approvals')work(loadRequests);};
+$('login').onclick=()=>signInWithPopup(auth,new GoogleAuthProvider()).catch(e=>say(e.message));$('logout').onclick=()=>signOut(auth);
+onAuthStateChanged(auth,async u=>{++epoch;const stamp=epoch;user=u;member=null;clear();$('login').hidden=!!u;$('logout').hidden=!u;$('workspace').hidden=true;if(!u){say('سجل الدخول بحساب مصرح.');return;}
+ try{const p=(await getDocFromServer(doc(db,'members',u.uid))).data();if(stamp!==epoch)return;if(p?.active!==true)throw Error('الحساب غير مفعل.');member=p;if(!has('branch.read')||!(has('finance.read')||has('finance.write')))throw Error('الحساب لا يملك صلاحية المالية.');
+ const bs=owner()?(await getDocsFromServer(query(C('branches'),limit(100)))).docs:await Promise.all((p.branchIds??[]).map(b=>getDocFromServer(D('branches',b))));
+ if(stamp!==epoch)return;$('branch').replaceChildren(...bs.filter(r=>r.data()?.active===true&&!r.id.startsWith('pos-test-')).map(r=>new Option(r.data().name||r.id,r.id)));
+ if(!$('branch').value)throw Error('لا يوجد فرع فعال.');$('kind').replaceChildren(...Object.entries(kinds).filter(([k])=>canList(k)).map(([k,t])=>new Option(t,k)));updateKind();$('workspace').hidden=false;say('حدد الفترة لعرض السجلات.');
+ }catch(e){if(stamp===epoch)say(e.message);}
+});

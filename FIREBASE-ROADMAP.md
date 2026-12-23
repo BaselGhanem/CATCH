@@ -23,3 +23,6 @@ Publish the entire root `firestore.rules` as one release; it replaces all earlie
 - This is the shared boundary for multiple stages, not a declaration that all modules are built. A changed security boundary or a new atomic client-side posting workflow can still require a deliberate rules update. Collect such changes into one reviewed release rather than publish per screen.
 
 Roadmap reference: CatchMobile_ERP_Implementation_Roadmap.pdf, v1.0, dated 2026-12-20.
+
+## 2026-12-23 addition — consolidated release
+The root rules now include `expenseIntents` and `expenseReceipts` with immutable exact-value approval links and one-time posting; no generic arbitrary ledger write. Owner-only exact portalAccess creation/revocation, per-customer inbox reading and immutable replies, and source-matched repair-state projections are added. Publish this full file once. New owner-verified customer access additionally checks the active CRM contact. No automated managed backups/provider integration/paid service, tax certification or posted general ledger is enabled. See ROADMAP-STATUS.md.

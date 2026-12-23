@@ -1,6 +1,26 @@
 'use strict';
 (() => {
- const paths=new Set(['foundation.html','foundation/backup.html','pos/branch.html','pos/returns.html','repairs/live.html','procurement/index.html','procurement/trade-in.html','procurement/exchange.html','warranties/index.html','crm/index.html','payments/index.html','payments/credit.html','payments/collect.html']);
+ const modules=[
+  {key:'branch-sales',label:'نقطة البيع',path:'pos/branch.html',grants:['inventory.read'],any:['sales.read','sales.write']},
+  {key:'branch-stock',label:'المخزون والتحويلات',path:'branches.html',grants:['inventory.read']},
+  {key:'branch-opening',label:'ادخال رصيد افتتاحي',path:'pos/opening.html',owner:true},
+  {key:'branch-returns',label:'المرتجعات',path:'pos/returns.html',grants:['sales.read']},
+  {key:'branch-repairs',label:'الصيانة',path:'repairs/live.html',grants:['repair.read']},
+  {key:'branch-purchases',label:'المشتريات',path:'procurement/index.html',grants:['purchase.read']},
+  {key:'branch-tradein',label:'شراء المستعمل',path:'procurement/trade-in.html',grants:['cost.read','inventory.read']},
+  {key:'branch-exchange',label:'الاستبدال',path:'procurement/exchange.html',grants:['inventory.read','sales.write']},
+  {key:'branch-customers',label:'العملاء',path:'crm/index.html',grants:['customer.read']},
+  {key:'branch-warranties',label:'الكفالات',path:'warranties/index.html',any:['repair.read','sales.read']},
+  {key:'branch-credit',label:'الذمم والاقساط',path:'payments/index.html',any:['finance.read','finance.write','sales.write']},
+  {key:'branch-credit-sale',label:'بيع بالاقساط',path:'payments/credit.html',grants:['sales.write','finance.write']},
+  {key:'branch-payment',label:'تحصيل دفعة',path:'payments/collect.html',grants:['finance.write']},
+  {key:'branch-finance',label:'المحاسبة والتقارير المالية',path:'finance/index.html',any:['finance.read','finance.write']},
+  {key:'branch-insights',label:'التحليلات ومؤشرات الاداء',path:'analytics/index.html',any:['sales.read','inventory.read','repair.read']},
+  {key:'branch-portal-admin',label:'ادارة بوابة العملاء',path:'portal/admin.html',owner:true},
+  {key:'branch-admin',label:'ادارة المستخدمين والفروع',path:'foundation.html',owner:true},
+  {key:'branch-backup',label:'النسخ الاحتياطي',path:'foundation/backup.html',owner:true}
+ ];
+ const paths=new Set(modules.map(x=>x.path));
  const root=new URL('./',location.href);
  let staffProfile=null,staffTools=[];
  const by=id=>document.getElementById(id);
@@ -25,24 +45,17 @@
     observe=new ResizeObserver(fit);observe.observe(d.body);fit();
    }catch{}
   };
-  frame.src=new URL(path,root).href;target.replaceChildren(frame);
+  const url=new URL(path,root);const query=new URLSearchParams(location.search);if(path==='pos/returns.html'){for(const k of ['branch','receipt'])if(query.has(k))url.searchParams.set(k,query.get(k));}frame.src=url.href;target.replaceChildren(frame);
  }
  function catalog(profile){
+  if(profile.role==='owner')return modules;
   const grants=new Set(Array.isArray(profile.permissions)?profile.permissions:[]);
-  return [
-   {key:'sales',label:'المبيعات',path:'pos/branch.html',access:grants.has('inventory.read')&&(grants.has('sales.read')||grants.has('sales.write'))},
-   {key:'products',label:'المخزون',path:'pos/branch.html',access:grants.has('inventory.read')&&!grants.has('sales.write')&&!grants.has('sales.read')},
-   {key:'repairs',label:'الصيانة',path:'repairs/live.html',access:grants.has('repair.read')},
-   {key:'returns',label:'المرتجعات',path:'pos/returns.html',access:grants.has('sales.read')},
-   {key:'purchases',label:'المشتريات',path:'procurement/index.html',access:grants.has('purchase.read')},
-   {key:'customers',label:'العملاء',path:'crm/index.html',access:grants.has('customer.read')},
-   {key:'warranties',label:'الكفالات',path:'warranties/index.html',access:grants.has('repair.read')||grants.has('sales.read')},
-   {key:'finance',label:'الذمم والتحصيل',path:'payments/index.html',access:grants.has('finance.read')||grants.has('finance.write')||grants.has('sales.write')}
-  ].filter(x=>x.access);
+  return modules.filter(x=>!x.owner&&(x.grants??[]).every(k=>grants.has(k))&&(!x.any||x.any.some(k=>grants.has(k))));
  }
+ const legacyRoutes={sales:'branch-sales',products:'branch-stock',repairs:'branch-repairs',returns:'branch-returns',purchases:'branch-purchases',customers:'branch-customers',warranties:'branch-warranties',finance:'branch-credit',reports:'branch-insights'};
  function presentStaff(){
   if(!staffProfile)return;
-  const nav=by('staff-links'), panel=by('staff-panel'), key=location.hash.slice(1), current=staffTools.find(x=>x.key===key)??staffTools[0];
+  const nav=by('staff-links'), panel=by('staff-panel'), key=location.hash.slice(1), current=staffTools.find(x=>x.key===(legacyRoutes[key]||key))??staffTools[0];
   nav.replaceChildren(...staffTools.map(x=>{
    const a=document.createElement('a');a.textContent=x.label;a.href='#'+x.key;
    if(x.key===current?.key)a.setAttribute('aria-current','page');return a;
@@ -55,7 +68,7 @@
   open(panel,current.path,current.label);
  }
  window.catchUnified={
-  open,
+  open, modules,
   staff(profile){staffProfile=profile;staffTools=catalog(profile);presentStaff();},
   clear(){staffProfile=null;staffTools=[];by('staff-links').replaceChildren();by('staff-panel').replaceChildren();}
  };

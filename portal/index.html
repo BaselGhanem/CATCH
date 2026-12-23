@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="same-origin"><meta name="robots" content="noindex,nofollow">
+<title>CATCH | بوابة العميل</title><link rel="stylesheet" href="./portal.css">
+</head><body>
+<header class="top"><a href="../" class="brand"><span class="mark">C</span><span>CATCH<small>CUSTOMER CARE</small></span></a><button id="logout" type="button" class="quiet" hidden>تسجيل الخروج</button></header>
+<main>
+<section class="hero">
+<p class="eyebrow">CATCH / CUSTOMER PORTAL</p><h1>كل ما يخص جهازك، في مكان واحد.</h1><p>تابع عروض الصيانة، الطلبات والكفالات المتاحة، وتواصل مع الفرع من حسابك الخاص.</p>
+</section>
+<section class="panel access" id="access" aria-labelledby="access-title"><h2 id="access-title">الدخول الآمن</h2><p id="auth-note">ادخل بحساب Google الذي اعتمده الفرع.</p>
+<button class="primary" id="login" type="button">الدخول باستخدام Google</button>
+<form id="branch-form" hidden><label>رمز الفرع<input name="branch" required maxlength="40" autocomplete="off" placeholder="الرمز الموجود في رابط الفرع"></label><button class="primary">فتح ملفي</button></form>
+<button class="quiet" id="copy-uid" type="button" hidden>نسخ معرف حسابي للفرع</button>
+</section>
+<p id="notice" role="status" aria-live="polite"></p>
+<div id="workspace" hidden inert>
+<div class="section-top"><div><p class="eyebrow">ملفي الخاص</p><h2 id="branch-name"></h2></div><button class="quiet" id="refresh" type="button">تحديث البيانات</button><button class="quiet" id="change" type="button">تغيير الفرع</button></div>
+<div class="section-grid">
+<section class="panel" aria-labelledby="repair-title"><h2 id="repair-title">الصيانة وعروض الاسعار</h2><div id="repair-list" class="records"></div></section>
+<section class="panel" aria-labelledby="invoice-title"><h2 id="invoice-title">الفواتير</h2><div id="invoice-list" class="records"></div></section>
+<section class="panel" aria-labelledby="warranty-title"><h2 id="warranty-title">الكفالات</h2><div id="warranty-list" class="records"></div></section>
+<section class="panel" aria-labelledby="inbox-title"><h2 id="inbox-title">طلباتي المرسلة</h2><div id="inbox-list" class="records"></div></section>
+<section class="panel" aria-labelledby="contact-title"><h2 id="contact-title">تواصل مع الفرع</h2><p>الطلب لا يعتبر موعدا مؤكدا قبل رد الفرع.</p><form id="request-form">
+<label>نوع الطلب<select name="kind"><option value="appointment">طلب موعد صيانة</option><option value="message">رسالة للفرع</option><option value="feedback">تقييم الخدمة</option></select></label>
+<label>رقم المرجع (اختياري)<input name="reference" maxlength="128"></label>
+<label>التفاصيل<textarea name="comment" required maxlength="300" rows="4" placeholder="اكتب الموعد المناسب أو تفاصيل طلبك"></textarea></label><button class="primary">ارسال الطلب</button>
+</form></section>
+<section class="panel" aria-labelledby="consent-title"><h2 id="consent-title">تفضيلات التواصل</h2><p>بامكانك تعديل موافقتك في اي وقت. لا يعني الحفظ ارسال رسائل بشكل تلقائي.</p><form id="consent-form">
+<label class="check"><input type="checkbox" name="whatsapp"> اوافق على التواصل عبر WhatsApp</label>
+<label class="check"><input type="checkbox" name="email"> اوافق على التواصل عبر البريد الالكتروني</label><button class="primary">حفظ التفضيلات</button></form></section>
+<section class="panel" aria-labelledby="updates-title"><h2 id="updates-title">المواعيد وردود الفرع</h2><div id="updates-list" class="records"></div></section>
+</div></div>
+</main>
+<footer>بياناتك لا تظهر الا بعد التحقق من الحساب واعتماده من الفرع.</footer>
+<script type="module" src="./portal.mjs"></script></body></html>

@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>CATCH | ادارة بوابة العميل</title>
+<link rel="stylesheet" href="./portal.css"><script src="../workspace-entry.js?v=1" data-route="branch-portal-admin"></script></head>
+<body><main><section class="hero"><p class="eyebrow">CATCH / CUSTOMER CARE</p><h1>ادارة بوابة العميل</h1><p>توثيق الحساب، الرد على طلبات العملاء، وتحديث حالة الصيانة.</p></section>
+<p id="notice" role="status" aria-live="polite">جاري التحقق من الحساب...</p>
+<button type="button" class="quiet" id="login" hidden>الدخول باستخدام Google</button>
+<button type="button" class="quiet" id="logout" hidden>خروج</button>
+<section id="lookup-panel" class="panel" hidden><h2>فتح حساب عميل</h2><form id="lookup"><label>رمز الفرع<input name="branch" required maxlength="40" dir="ltr"></label><label>معرف Google UID الخاص بالعميل<input name="uid" required maxlength="128" dir="ltr" autocomplete="off"></label><button class="primary">فتح الحساب</button></form></section>
+<div id="workspace" hidden><div class="section-top"><h2 id="selected"></h2><button class="quiet" id="refresh" type="button">تحديث</button></div>
+<div class="section-grid"><section class="panel"><h2>اعتماد الحساب</h2><p id="binding"></p>
+<form id="bind" hidden><label>مرجع العميل من CRM<input name="customerRef" required maxlength="128" dir="ltr"></label><button type="button" class="quiet" id="verify">عرض جهة الاتصال</button><p id="contact"></p><label class="check"><input type="checkbox" name="verified" required> تحققت شخصيا من هوية العميل وملكية حساب Google، وطابقت جهة الاتصال الصحيحة.</label><button class="primary">اعتماد الحساب بشكل دائم</button></form>
+<div id="active-tools" hidden><button type="button" class="quiet" id="copy-link">نسخ رابط الفرع للعميل</button><button type="button" class="quiet" id="show-qr">QR للعميل</button><div id="qr-area" hidden><div id="qr-code"></div><p>امسح الرمز ثم سجل الدخول بحساب العميل المعتمد.</p><button type="button" class="quiet" id="download-qr">تنزيل QR</button></div><button type="button" class="quiet" id="revoke">الغاء صلاحية الحساب نهائيا</button></div></section>
+<section class="panel" id="status-panel" hidden><h2>نشر حالة صيانة</h2><p>ينشر الحالة المحفوظة في دورة الصيانة فقط. لا ينشر بيانات الجهاز الخاصة او وصف العطل.</p><form id="publish"><label>مرجع استلام الصيانة<input name="intakeId" maxlength="128" required dir="ltr"></label><button class="quiet" type="button" id="inspect">عرض الحالة المحفوظة</button><p id="state"></p><button class="primary">نشر الحالة للعميل</button></form></section>
+<section class="panel" id="request-panel" hidden><h2>طلبات هذا العميل</h2><div id="requests" class="records"></div></section>
+</div></div></main><script type="module" src="./admin.mjs"></script></body></html>

@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {deriveSales,stock,repairs,dateKey,saleLines} from './model.mjs';
+const at='2026-12-22T22:00:00Z',line={sku:'SKU',qty:2,total:2200,unitPrice:1000,tax:200,costVersion:'C',serial:null},s={...line,id:'s',format:'spark-v1',actor:'a',at},ret={id:'r',format:'return-spark-v1',saleId:'s',sku:'SKU',qty:1,beforeQty:0,total:1100,at,actor:'b'};
+const b={id:'branch',name:'Branch',sales:[s],returns:[ret],originals:new Map([['s',s]]),catalog:new Map([['SKU',{name:'Demo',trackSerial:false}]]),costs:new Map([['C',{productId:'SKU',costFils:500}]]),inventory:[{productId:'SKU',qty:4,costVersion:'C'}],intakes:[{id:'i',at:'2026-12-23T00:00:00+03:00'}],lifecycles:new Map([['i',{state:'delivered',updatedAt:'2026-12-23T02:00:00+03:00'}]])};
+const opts={from:'2026-12-23',to:'2026-12-23'};
+assert.equal(dateKey(at),'2026-12-23');assert.equal(dateKey(null),null);
+const a=deriveSales([b],opts);assert.equal(a.valid,true); assert.equal(a.net,1100);assert.equal(a.units,1);assert.equal(a.invoices,1);assert.equal(a.grossMargin,.5);assert.equal(deriveSales([b],{...opts,actor:'a'}).net,1100);assert.equal(deriveSales([b],{...opts,actor:'b'}).net,0);
+assert.equal(deriveSales([{...b,originals:new Map()}],opts).valid,false);
+assert.equal(deriveSales([{...b,costs:null}],opts).grossMargin,null);
+assert.equal(deriveSales([{...b,returns:null}],opts).valid,false);
+assert.equal(stock([b]).value,2000);assert.equal(stock([{...b,costs:null}]).value,null);
+assert.equal(repairs([b],opts).avgHours,2);
+assert.equal(deriveSales([{...b,sales:[],returns:[ret]}],opts).net,-1100);
+assert.equal(saleLines({...s,format:'spark-v2',a:line,b:line,total:4400}).length,2);
+assert.equal(saleLines({...s,format:'unknown'}),null);
+console.log('15 assertions passed');

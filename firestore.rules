@@ -256,8 +256,10 @@ service cloud.firestore {
     // 5.1–5.3. Not enabled by these rules. The trusted service must verify the
     // customer and write the activation document plus sanitized projections.
     function roadmapPortalAccess(b,uid) {
-      return signed() && request.auth.uid == uid && activeBranch(b)
-        && get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/portalAccess/$(uid)).data.active == true;
+      let access = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/portalAccess/$(uid)).data;
+      return signed() && request.auth.uid == uid && activeBranch(b) && access.active == true
+        && (access.get('verifiedAt',null) == null ||
+          (refId(access.customerRef) && get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/crmContacts/$(access.customerRef)).data.archived == false));
     }
     match /erp/catchmobile/branches/{branchId}/portalUsers/{uid}/{section}/{entry} {
       allow get, list: if section in ['repairStatus','invoiceSummaries','warrantyStatus','appointments','customerMessages']
@@ -1789,6 +1791,115 @@ service cloud.firestore {
     match /erp/catchmobile/branches/{branchId}/salesReceipts/{id} {
       allow create: if signed() && sparkRealBranch(branchId) && refId(id)
         && exSettle(branchId,id,request.resource.data);
+    }
+
+    // Phase 5 owner-controlled customer portal. Insert inside the documents match.
+    // Existing own-customer rules remain unchanged.
+    function paPath(b,uid) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/portalAccess/$(uid);
+    }
+    function paContact(b,id) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/crmContacts/$(id);
+    }
+    function paVerified(b,uid) {
+      let a = get(paPath(b,uid)).data;
+      return owner() && activeBranch(b) && a.active == true && refId(a.customerRef)
+        && get(paContact(b,a.customerRef)).data.archived == false;
+    }
+    match /erp/catchmobile/branches/{b}/portalAccess/{uid} {
+      allow get: if owner() && activeBranch(b) && refId(uid);
+      allow create: if owner() && activeBranch(b) && refId(uid)
+        && request.resource.data.keys().hasOnly(['active','customerRef','verifiedAt','verifiedBy'])
+        && request.resource.data.active == true && refId(request.resource.data.customerRef)
+        && get(paContact(b,request.resource.data.customerRef)).data.archived == false
+        && request.resource.data.verifiedAt == request.time
+        && request.resource.data.verifiedBy == request.auth.uid;
+      allow update: if owner() && refId(uid) && resource.data.active == true
+        && request.resource.data.active == false
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active','revokedAt','revokedBy'])
+        && request.resource.data.revokedAt == request.time
+        && request.resource.data.revokedBy == request.auth.uid;
+      allow list, delete: if false;
+    }
+    match /erp/catchmobile/branches/{b}/portalUsers/{uid}/inbox/{id} {
+      allow get, list: if paVerified(b,uid);
+    }
+    match /erp/catchmobile/branches/{b}/portalUsers/{uid}/customerMessages/{id} {
+      allow get, list: if paVerified(b,uid);
+      allow create: if paVerified(b,uid) && refId(id)
+        && exists(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/portalUsers/$(uid)/inbox/$(id))
+        && request.resource.data.keys().hasOnly(['message','at','requestId'])
+        && request.resource.data.requestId == id
+        && request.resource.data.message is string
+        && request.resource.data.message.size() > 0 && request.resource.data.message.size() <= 300
+        && request.resource.data.at == request.time;
+    }
+    function paRepairProjection(b,uid,id,d) {
+      let intake = get(rlIntake(b,id)).data;
+      let state = get(rlStatePath(b,id)).data;
+      return refId(id) && d.keys().hasOnly(['kind','intakeId','status','version','updatedAt','publishedAt'])
+        && d.kind == 'repair_status' && d.intakeId == id
+        && intake.customerRef == get(paPath(b,uid)).data.customerRef
+        && state.state in ['diagnosing','awaiting_quote','repairing','quality','ready','delivered','cancelled']
+        && d.status == state.state && d.version == state.version
+        && d.updatedAt == state.updatedAt && d.publishedAt == request.time;
+    }
+    match /erp/catchmobile/branches/{b}/portalUsers/{uid}/repairStatus/{id} {
+      allow get: if paVerified(b,uid);
+      allow create: if paVerified(b,uid)
+        && paRepairProjection(b,uid,id,request.resource.data);
+      allow update: if paVerified(b,uid) && resource.data.kind == 'repair_status'
+        && request.resource.data.version >= resource.data.version
+        && paRepairProjection(b,uid,id,request.resource.data);
+    }
+
+    // Finance phase 3: exact immutable expense intent + approval + receipt.
+    // Insert inside match /databases/{database}/documents before catch-all.
+    function finExpenseIntent(b,id) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/expenseIntents/$(id);
+    }
+    function finExpenseApproval(b,id) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/operationRequests/$(id);
+    }
+    function finExpenseActor(b) {
+      return flowInBranch(b) && sparkRealBranch(b) && cap('finance.write');
+    }
+    function finExpenseShape(d,id) {
+      return d.keys().hasOnly(['reference','description','category','method','amount','actor','at'])
+        && d.reference is string && d.reference.size() <= 80 && refId(d.reference) && id == 'exp-' + d.reference
+        && note(d.description) && d.category in ['rent','utilities','salary','transport','maintenance','supplies','marketing','other']
+        && d.method in ['cash','card','cliq'] && sparkMoney(d.amount) && d.amount > 0
+        && d.actor == request.auth.uid && d.at == request.time;
+    }
+    function finExpensePaired(b,id,d) {
+      let r = getAfter(finExpenseApproval(b,id)).data;
+      return !exists(finExpenseApproval(b,id)) && r.kind == 'expense_request'
+        && r.reference == id && r.reason == d.description
+        && r.actor == d.actor && r.at == d.at && r.status == 'pending';
+    }
+    match /erp/catchmobile/branches/{branchId}/expenseIntents/{id} {
+      allow get: if flowInBranch(branchId) && sparkRealBranch(branchId)
+        && (flowReviewer('expense_request') || (cap('finance.write') && (resource == null || resource.data.actor == request.auth.uid)));
+      allow create: if finExpenseActor(branchId) && refId(id)
+        && finExpenseShape(request.resource.data,id) && finExpensePaired(branchId,id,request.resource.data);
+      allow list, update, delete: if false;
+    }
+    function finExpensePost(b,id,d) {
+      let i = get(finExpenseIntent(b,id)).data;
+      let r = get(finExpenseApproval(b,id)).data;
+      return d.keys().hasOnly(['reference','description','category','method','amount','actor','approvedBy','at'])
+        && d.reference == i.reference && d.description == i.description && d.category == i.category
+        && d.method == i.method && d.amount == i.amount && d.actor == i.actor && d.actor == request.auth.uid
+        && r.kind == 'expense_request' && r.reference == id && r.actor == i.actor
+        && r.status == 'approved' && r.decidedBy != i.actor && r.decidedAt >= i.at
+        && d.approvedBy == r.decidedBy && d.at == request.time;
+    }
+    match /erp/catchmobile/branches/{branchId}/expenseReceipts/{id} {
+      allow get: if flowInBranch(branchId) && sparkRealBranch(branchId)
+        && (cap('finance.read') || (cap('finance.write') && (resource == null || resource.data.actor == request.auth.uid)));
+      allow list: if flowInBranch(branchId) && sparkRealBranch(branchId) && cap('finance.read');
+      allow create: if finExpenseActor(branchId) && refId(id) && finExpensePost(branchId,id,request.resource.data);
+      allow update, delete: if false;
     }
 
     match /{document=**} { allow read, write: if false; }

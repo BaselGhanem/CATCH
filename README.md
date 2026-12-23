@@ -1,28 +1,17 @@
-# CatchMobile ERP
-Arabic RTL responsive **preview / demo**, not a production accounting or POS system yet.
+# CATCH Mobile ERP
+Live application: https://baselghanem.github.io/CATCH/ — GitHub Pages and Firebase project `catch-262b5` on Spark. One authenticated staff workspace; the customer portal is a separate, Google-authenticated access boundary, not a test page.
 
-## Run
-Serve the repository with a local HTTP server (e.g. `python -m http.server 8765`), or publish the static site through GitHub Pages / Firebase Hosting. On Settings choose sample data to test local mode. It starts empty by default; sample and cloud workspaces never merge.
+## Run and use
+- Staff sign in with the approved Google account and receive only authorized operations. Owner navigation groups Store records and Branch operations in the same workspace.
+- Existing store records (the prior owner-only Firestore document) remain unchanged. Branch operations use the newer scoped collections. They are distinct sources, not automatically merged or migrated. Finance and Intelligence read the scoped branch sources; do not confuse the existing store dashboard with branch totals.
+- Real branch POS, inventory opening, returns, credit, procurement, repairs, warranty and CRM are reached from the same workspace. Opening stock and price configuration are required for a new branch. Posted data is never deleted by the application upgrade.
+- Finance: actual branch sales/returns, expense receipt posting after independent approval, payment breakdown, credit aging and source-derived accounting entries; the entries are not a posted general ledger.
+- Intelligence: cross-filtered branch sales/returns and available stock, repair metrics and alerts, source definitions, deterministic decision brief, Excel/CSV and printing.
+- Customer portal: exact Google UID binding to a verified CRM contact, own approved quotes/requests/replies, manual status publication, QR. Access is not granted by knowing a URL.
 
-## Included
-Product and SKU inventory with optional serial/IMEI tracking, serialized buying and selling, return selection, used-phone purchase, supplier payments and account statements, weighted-average purchasing cost, customers and suppliers, sales, collections, line-level partial sales returns, stock adjustments and movement ledger, repair intake/status, repair part issuance and invoice collection, repair warranties, expenses/cash movement, operating profit, audit demo, JSON backup, CSV report and print invoice.
+## Rules publication
+Publish the complete [firestore.rules](firestore.rules) once to Firestore for `catch-262b5` using the existing owner account. The new expense and portal administration features require this rules revision; no plan upgrade. Do not paste the individual snippets. Until the revised rules are published, those operations will be denied rather than bypassed.
+See [roadmap status](ROADMAP-STATUS.md), [rules contract](FIREBASE-ROADMAP.md), [Finance](finance/README.md), [Intelligence](analytics/README.md), and [Customer Portal](portal/README.md).
 
-## Firebase (catch-262b5)
-1. Enable the Google provider under Firebase Authentication. Add the hosting domain (for GitHub Pages: baselghanem.github.io) to Authentication > Settings > Authorized domains. Sign in once through Google to generate the designated owner UID.
-2. In Firestore create collection **members**, document ID = that user's Firebase Auth UID. Fields: `active` (boolean true), `role` (string owner). Never allow users to edit membership from the client.
-3. Publish the provided `firestore.rules` after reviewing them. They restrict the preview workspace to authorized owners; all other access is denied.
-4. Sign in with Google from Settings. A new empty cloud preview workspace is created only on the first successful mutation. Sign out to go back to the isolated local demo.
-5. Do not use real customer information yet. No cloud validation or deployed rules have been tested.
-
-## Known limits and next work
-The single-document Firebase workspace is a bounded, transactional proof of concept for an owner; it is not a scalable database schema or tamper-proof accounting ledger. Before production split entities into collections, validate operations server-side, apply role and branch controls, protect customer portal, add per-device IMEI inventory and trade-in, approval workflows, supplier payments, warranty claims, repair advances/refunds, robust cost and tax rounding, full accounting journals, deployment and integration tests. No official tax invoicing or WhatsApp integration has been enabled. Do not enter operational data until production readiness is confirmed.
-
-## Tests
-`node tests/logic.cjs` verifies selected business rules with a mocked DOM/storage; `tests/smoke.cjs` requires Playwright Chromium and a server on localhost:8765. Live Firebase behavior is unverified.
-
-## Phase 1 contributor release
-See [foundation/PHASE1.md](foundation/PHASE1.md) for implementation, constraints, test commands, migration verification and deployment gate. The foundation page is foundation.html. Do not change the live data source until full V2 transactions and acceptance tests pass.
-
-## Navigation
-
-The old local/sandbox POS and repairs URLs now redirect to the branch POS or the live repair intake. Their old views are not available from navigation. No stored records, branches, or local browser data were migrated, reset, or deleted. Existing dashboard inventory and branch inventory remain separate.
+## Acceptance
+The user is handling operational acceptance directly on the live application. Local syntax checks and rules compilation are not evidence of an approved production release. The project still requires the remaining items listed in the roadmap status before being certified as a complete commercial ERP. No production data was added, changed or deleted by the latest implementation.

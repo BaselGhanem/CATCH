@@ -1,0 +1,80 @@
+const money = n => Number.isSafeInteger(n) && n >= 0;
+const dayFormatter = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Amman',year:'numeric',month:'2-digit',day:'2-digit'});
+export const localDay = d => {const x=Object.fromEntries(dayFormatter.formatToParts(d).map(p=>[p.type,p.value]));return x.year+'-'+x.month+'-'+x.day;};
+export const dayOf = x => localDay(x.toDate?.()??new Date(x));
+export const accounts = {
+ cash:'نقد',card:'بطاقات قيد التسوية',cliq:'CliQ قيد التسوية',receivable:'ذمم عملاء',inventory:'المخزون',tax:'ضريبة مبيعات',revenue:'مبيعات',returns:'مردودات المبيعات',
+ cogs:'تكلفة المبيعات',refund:'مردودات مستحقة التسوية',supplier:'مشتريات مستحقة المطابقة',wip:'قطع صيانة قيد التسوية',opening:'ارصدة افتتاحية قيد المطابقة',expense:'مصاريف تشغيلية'
+};
+export const methods=['cash','card','cliq'];
+const supported=new Set(['spark-v1','spark-v2','spark-credit-v1','spark-exchange-v1']);
+const linesOf=s=>s.format==='spark-v2'?[s.a,s.b]:[s];
+const ident = x => typeof x==='string'&&x.length>0;
+function purchaseCost(line,costs){
+ const c=costs.get(line.costVersion);
+ if(!c||!money(c.costFils)||c.productId!==line.sku||(line.serial&&c.serial!==line.serial))return null;
+ const total=c.costFils*line.qty;return money(total)?total:null;
+}
+export function project({sales=[],returns=[],purchases=[],purchaseReturns=[],parts=[],opened=[],expenses=null,costs=new Map(),originals=new Map(),costAllowed=false}){
+ const summary={sales:0,returns:0,tax:0,returnTax:0,net:0,cash:0,card:0,cliq:0,credit:0,trade:0,cogs:0,returnedCost:0,purchase:0,purchaseReturns:0,repairParts:0,opening:0,invoiceCount:0,refundsToReconcile:0,expenses:expenses===null?null:0};
+ const entries=[],issues=[];let missingCosts=0,missingReturnTax=0,invalidSales=0,invalidReturns=0;
+ const add=(source,date,desc,debits,credits)=>{
+  const convert=(type,items)=>Object.entries(items).filter(([k,n])=>n>0).map(([account,n])=>({account,[type]:n}));
+  const rows=[...convert('debit',debits),...convert('credit',credits)];
+  if(!rows.length)return;
+  if(rows.some(r=>!money(r.debit??r.credit))||rows.reduce((s,r)=>s+(r.debit??0)-(r.credit??0),0)!==0){issues.push(source+': قيد غير متوازن، لم يحتسب');return;}
+  entries.push({source,date,desc,rows});
+ };
+ const bad=(id,reason)=>issues.push(id+': '+reason);
+ for(const s of sales){
+  const id=s.id,ls=linesOf(s),paid=s.paid??{},tenders=methods.reduce((n,k)=>n+(paid[k]??NaN),0);
+  if(!supported.has(s.format)||!ls.every(l=>l&&ident(l.sku)&&money(l.qty)&&l.qty>0&&money(l.tax)&&money(l.total)&&money(l.unitPrice)&&l.qty*l.unitPrice+l.tax===l.total)||!methods.every(k=>money(paid[k]))||!money(s.total)||ls.reduce((n,l)=>n+l.total,0)!==s.total){invalidSales++;bad(id,'صيغة فاتورة غير مدعومة او غير مكتملة');continue;}
+  const tax=ls.reduce((n,l)=>n+l.tax,0),trade=s.format==='spark-exchange-v1'?s.tradeCredit:0,credit=s.format==='spark-credit-v1'?s.total-tenders:0;
+  if(!money(trade)||!money(credit)||tenders+trade+credit!==s.total){invalidSales++;bad(id,'عدم تطابق وسائل التسوية');continue;}
+  summary.sales+=s.total;summary.tax+=tax;summary.credit+=credit;summary.trade+=trade;summary.invoiceCount++;
+  methods.forEach(k=>summary[k]+=paid[k]);
+  const date=dayOf(s.at);
+  add('SALE/'+id,date,'فاتورة '+s.number,{...paid,receivable:credit,inventory:trade},{revenue:s.total-tax,tax});
+  if(costAllowed){for(const l of ls){const c=purchaseCost(l,costs);if(c===null){missingCosts++;bad(id,'تكلفة سطر '+l.sku+' غير متاحة');continue;}summary.cogs+=c;add('COGS/'+id+'/'+l.sku,date,'تكلفة فاتورة '+s.number,{cogs:c},{inventory:c});}}
+ }
+ for(const r of returns){
+  if(r.format!=='return-spark-v1'||!money(r.total)||!money(r.qty)||r.qty<1||!money(r.beforeQty)||!['sellable','damaged'].includes(r.condition)){invalidReturns++;bad(r.id,'مردود غير مكتمل');continue;}
+  summary.returns+=r.total;summary.refundsToReconcile+=r.total;
+  const original=originals.get(r.saleId),line=original&&linesOf(original).find(l=>l?.sku===r.sku),date=dayOf(r.at);
+  if(!line||!money(line.qty)||line.qty<r.beforeQty+r.qty||!money(line.tax)||!money(line.total)||!money(line.unitPrice)||line.total!==line.qty*line.unitPrice+line.tax||Math.floor(line.total*(r.beforeQty+r.qty)/line.qty)-Math.floor(line.total*r.beforeQty/line.qty)!==r.total){missingReturnTax++;bad(r.id,'مرجع الفاتورة الاصلية غير متاح');}
+  else {const tax=r.total-r.qty*line.unitPrice;summary.returnTax+=tax;add('RETURN/'+r.id,date,'مردود فاتورة '+r.saleNumber,{returns:r.total-tax,tax},{refund:r.total});}
+  if(costAllowed&&r.condition==='sellable'){const c=purchaseCost(r,costs);if(c===null){missingCosts++;bad(r.id,'تكلفة المردود غير متاحة');}else{summary.returnedCost+=c;add('RET-COST/'+r.id,date,'استرجاع مخزون صالح',{inventory:c},{cogs:c});}}
+ }
+ if(costAllowed){
+  for(const [records,key,prefix,reverse] of [[purchases,'purchase','PUR',false],[purchaseReturns,'purchaseReturns','PUR-RETURN',true]])for(const p of records){
+   if(!money(p.totalFils)||!money(p.qty)||!money(p.costFils)||p.qty*p.costFils!==p.totalFils){bad(p.id,'حركة توريد غير مكتملة');continue;}
+   const n=p.totalFils;summary[key]+=n;const a={inventory:n},b={supplier:n};add(prefix+'/'+p.id,dayOf(p.at),'حركة المورد '+p.supplierId,reverse?b:a,reverse?a:b);
+  }
+  for(const p of parts){const c=purchaseCost(p,costs);if(c===null){bad(p.id,'تكلفة قطع الصيانة غير متاحة');continue;}summary.repairParts+=c;add('PART/'+p.id,dayOf(p.at),'صرف قطعة للصيانة '+p.intakeId,{wip:c},{inventory:c});}
+  for(const p of opened){if(!money(p.qty)||!money(p.costFils)||!money(p.qty*p.costFils)){bad(p.id,'رصيد افتتاحي غير مكتمل');continue;}const n=p.qty*p.costFils;summary.opening+=n;add('OPEN/'+p.id,dayOf(p.at),'اثبات مخزون افتتاحي',{inventory:n},{opening:n});}
+ }
+ if(expenses!==null){
+  for(const e of expenses){
+   if(!money(e.amount)||e.amount<1||!methods.includes(e.method)||!ident(e.reference)||!ident(e.category)||!ident(e.approvedBy)||e.approvedBy===e.actor){summary.expenses=null;bad(e.id,'مصروف غير مكتمل');continue;}
+   if(summary.expenses!==null)summary.expenses+=e.amount;
+   add('EXPENSE/'+e.id,dayOf(e.at),'مصروف '+e.reference+' / '+e.category,{expense:e.amount},{[e.method]:e.amount});
+  }
+ }
+ summary.net=missingReturnTax||invalidSales||invalidReturns?null:summary.sales-summary.tax-summary.returns+summary.returnTax;
+ summary.gross=costAllowed&&!missingCosts&&summary.net!==null?summary.net-summary.cogs+summary.returnedCost:null;
+ const totals={};for(const e of entries)for(const r of e.rows){const a=totals[r.account]??={debit:0,credit:0};a.debit+=r.debit??0;a.credit+=r.credit??0;}
+ return {summary,entries:entries.sort((a,b)=>b.date.localeCompare(a.date)||a.source.localeCompare(b.source)),totals,issues};
+}
+export function agePlan(p,paid,asOf){
+ if(!money(p.principal)||!money(paid)||paid>p.principal||!Number.isInteger(p.months)||p.months<1||p.months>36||p.principal<p.months)throw Error('خطة غير سليمة');
+ const date=p.firstDue.toDate?.()??new Date(p.firstDue),regular=Math.floor(p.principal/p.months),buckets={current:0,days30:0,days60:0,days90:0,over90:0};
+ let left=paid;
+ for(let i=0;i<p.months;i++){
+  const month=date.getUTCMonth()+i,y=date.getUTCFullYear(),d=Math.min(date.getUTCDate(),new Date(Date.UTC(y,month+1,0)).getUTCDate());
+  const due=new Date(Date.UTC(y,month,d)),amount=regular+(i===p.months-1?p.principal%p.months:0),allocated=Math.min(left,amount);left-=allocated;
+  const age=Math.floor((Date.parse(asOf)-Date.parse(due.toISOString().slice(0,10)))/86400000);
+  const k=age<=0?'current':age<=30?'days30':age<=60?'days60':age<=90?'days90':'over90';buckets[k]+=amount-allocated;
+ }
+ return {principal:p.principal,paid,outstanding:p.principal-paid,...buckets};
+}
+export const csvCell = v => '"'+String(v??'').replace(/^[=+@-]/,x=>"'"+x).replaceAll('"','""')+'"';
