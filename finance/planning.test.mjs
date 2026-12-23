@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';import {monthlyRange,priorWindow,targetResult,change,repActuals} from './planning-model.mjs';
+assert.deepEqual(monthlyRange('2026-12','2026-12-23'),{from:'2026-12-01',end:'2026-12-31',to:'2026-12-23'});
+assert.equal(monthlyRange('2027-01','2026-12-23').to,null);
+assert.deepEqual(priorWindow('2026-12-01','2026-12-23'),{from:'2026-11-08',to:'2026-11-30'});
+assert.equal(targetResult(500,1000).attainment,50);assert.equal(targetResult(500,1000,true).favorable,true);assert.equal(targetResult(0,0).attainment,null);assert.equal(targetResult(null,1000).difference,null);assert.equal(change(1000,0).percent,null);
+const at=new Date('2026-11-01'),s={id:'sale',actor:'A',format:'spark-v1',number:1,sku:'item',qty:3,unitPrice:1000,tax:100,total:3100,at};
+const r={id:'r',actor:'B',format:'return-spark-v1',saleId:'sale',saleNumber:1,sku:'item',qty:1,beforeQty:0,total:1033,at};
+assert.equal(repActuals([s],[r],new Map([['sale',s]])).get('A'),2000);assert.equal(repActuals([s],[r],new Map()),null);
+assert.equal(repActuals([],[r],new Map([['sale',s]])).get('A'),-1000);
+console.log('Planning period, target and returned-sale attribution checked');

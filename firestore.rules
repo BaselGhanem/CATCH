@@ -2377,6 +2377,64 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Branch budgets and employee sales targets. Owner-only versioning, no
+    // actual financial journal or employee access is granted by a plan.
+    function planRead(b) {
+      let m = me();
+      let branch = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)).data;
+      return signed() && sparkRealBranch(b) && m.active == true && branch.active == true
+        && (m.role == 'owner' || (b in m.branchIds
+          && m.permissions.hasAll(['branch.read','finance.read','sales.read','cost.read','profit.read'])));
+    }
+    function planHead(b,id) { return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/planningHeads/$(id); }
+    function planRevision(b,id) { return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/planningRevisions/$(id); }
+    function planAmount(n) { return n == null || sparkMoney(n); }
+    function planEmployee(b,d) {
+      let p = get(/databases/$(database)/documents/members/$(d.employee)).data;
+      return refId(d.employee) && p.role in ['sales_rep','cashier'] && b in p.branchIds
+        && d.employeeName == p.name && d.values.sales != null
+        && d.values.gross == null && d.values.expenses == null && d.values.payroll == null
+        && d.key == 'rep_'+d.employee+'_'+d.month;
+    }
+    function planShape(b,d) {
+      return d.keys().hasOnly(['key','kind','month','employee','employeeName','values','revisionId','previousId','version','actor','at'])
+        && payPeriod(d.month) && d.values is map && d.values.keys().hasOnly(['sales','gross','expenses','payroll'])
+        && planAmount(d.values.sales) && planAmount(d.values.gross) && planAmount(d.values.expenses) && planAmount(d.values.payroll)
+        && (d.values.sales != null || d.values.gross != null || d.values.expenses != null || d.values.payroll != null)
+        && ((d.kind == 'branch' && d.key == 'budget_'+d.month && d.employee == null && d.employeeName == null)
+          || (d.kind == 'rep' && planEmployee(b,d)))
+        && refId(d.revisionId) && d.version is int && d.version >= 1 && d.actor == request.auth.uid && d.at == request.time;
+    }
+    function planPaired(b,d) {
+      let p = planRevision(b,d.revisionId);
+      return !exists(p) && getAfter(p).data == d;
+    }
+    match /erp/catchmobile/branches/{branchId}/planningHeads/{id} {
+      allow get,list: if planRead(branchId);
+      allow create: if owner() && planRead(branchId) && request.resource.data.key == id
+        && planShape(branchId,request.resource.data) && request.resource.data.version == 1
+        && request.resource.data.previousId == null && planPaired(branchId,request.resource.data);
+      allow update: if owner() && planRead(branchId) && request.resource.data.key == id
+        && planShape(branchId,request.resource.data)
+        && request.resource.data.kind == resource.data.kind && request.resource.data.month == resource.data.month
+        && request.resource.data.employee == resource.data.employee
+        && request.resource.data.version == resource.data.version+1
+        && request.resource.data.previousId == resource.data.revisionId
+        && planPaired(branchId,request.resource.data);
+      allow delete: if false;
+    }
+    function planRevisionPaired(b,id,d) {
+      let p = planHead(b,d.key);
+      return refId(d.key) && d.revisionId == id && getAfter(p).data == d
+        && (!exists(p) ? d.version == 1 : get(p).data.revisionId != id && d.version == get(p).data.version+1);
+    }
+    match /erp/catchmobile/branches/{branchId}/planningRevisions/{id} {
+      allow get,list: if planRead(branchId);
+      allow create: if owner() && planRead(branchId) && refId(id) && planShape(branchId,request.resource.data)
+        && planRevisionPaired(branchId,id,request.resource.data);
+      allow update,delete: if false;
+    }
+
     match /{document=**} { allow read, write: if false; }
   }
 }
