@@ -25,3 +25,6 @@ A transaction opens one session per actor and branch with a recorded opening cou
 
 ### Supplier payments
 Enter an existing posted receipt ID; current balance equals received amount less posted return value and actual approved payments. A deterministic branch payment reference binds one payment to one receipt and approval in a dedicated collection. Atomic payment records and cumulative balance updates prevent concurrent oversettlement or duplicate posting. Returns after payment can produce supplier credit; it is shown separately, not automatically reallocated. Source projections debit the supplier clearing account and credit the recorded payment tender, and the drawer comparison includes supplier disbursements. This does not execute external transfers or certify accounts payable.
+
+### Refund disbursements and internal transfers
+Actual payments only, independently approved. A refund request inherits the posted return amount and sole original tender, and a unique immutable refund lock prevents a second payout record across references. Mixed tender refunds are deliberately not supported here. Transfers between cash/card/CliQ and bank, or bank to cash, record actual documented movements, not bank instructions or certified balances. Both feed source journal and drawer comparisons; approval alone does not post.

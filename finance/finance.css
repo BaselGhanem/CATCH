@@ -4,3 +4,5 @@
 .drawer-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));align-items:end;gap:12px;padding:18px;border:1px solid #dbced4;border-radius:16px;margin:16px 0}.cash-card #cashCurrent{font-size:1.1rem;font-weight:700}.cash-card #cashList{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr));gap:12px}.cash-card #cashList article{padding:16px;border:1px solid #d7c4ce;border-radius:14px}.cash-card #cashEvidence:not(:empty){padding:15px;border:1px solid #d7c4ce;border-radius:16px;margin:20px 0}.cash-card #cashEvidence td{white-space:nowrap}
 
 #supplierPayments{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr));gap:12px}#supplierPayments article{padding:16px;border:1px solid #d7c4ce;border-radius:14px}
+
+#settlementList{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr));gap:12px}#settlementList article{padding:16px;border:1px solid #d7c4ce;border-radius:14px}

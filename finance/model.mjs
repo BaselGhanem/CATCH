@@ -1,9 +1,10 @@
+import {validSettlement} from './settlements-model.mjs';
 const money = n => Number.isSafeInteger(n) && n >= 0;
 const dayFormatter = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Amman',year:'numeric',month:'2-digit',day:'2-digit'});
 export const localDay = d => {const x=Object.fromEntries(dayFormatter.formatToParts(d).map(p=>[p.type,p.value]));return x.year+'-'+x.month+'-'+x.day;};
 export const dayOf = x => localDay(x.toDate?.()??new Date(x));
 export const accounts = {
- cash:'نقد',card:'بطاقات قيد التسوية',cliq:'CliQ قيد التسوية',receivable:'ذمم عملاء',inventory:'المخزون',tax:'ضريبة مبيعات',revenue:'مبيعات',returns:'مردودات المبيعات',
+ bank:'بنك (حركات موثقة)',cash:'نقد',card:'بطاقات قيد التسوية',cliq:'CliQ قيد التسوية',receivable:'ذمم عملاء',inventory:'المخزون',tax:'ضريبة مبيعات',revenue:'مبيعات',returns:'مردودات المبيعات',
  cogs:'تكلفة المبيعات',refund:'مردودات مستحقة التسوية',supplier:'مشتريات مستحقة المطابقة',wip:'قطع صيانة قيد التسوية',opening:'ارصدة افتتاحية قيد المطابقة',expense:'مصاريف تشغيلية'
 };
 export const methods=['cash','card','cliq'];
@@ -15,8 +16,8 @@ function purchaseCost(line,costs){
  if(!c||!money(c.costFils)||c.productId!==line.sku||(line.serial&&c.serial!==line.serial))return null;
  const total=c.costFils*line.qty;return money(total)?total:null;
 }
-export function project({sales=[],returns=[],purchases=[],purchaseReturns=[],parts=[],opened=[],expenses=null,collections=null,supplierPayments=null,costs=new Map(),originals=new Map(),costAllowed=false}){
- const summary={sales:0,returns:0,tax:0,returnTax:0,net:0,cash:0,card:0,cliq:0,credit:0,trade:0,cogs:0,returnedCost:0,purchase:0,purchaseReturns:0,repairParts:0,opening:0,invoiceCount:0,refundsToReconcile:0,expenses:expenses===null?null:0,collected:collections===null?null:0,supplierPaid:supplierPayments===null?null:0};
+export function project({sales=[],returns=[],purchases=[],purchaseReturns=[],parts=[],opened=[],expenses=null,collections=null,supplierPayments=null,settlements=null,costs=new Map(),originals=new Map(),costAllowed=false}){
+ const summary={sales:0,returns:0,tax:0,returnTax:0,net:0,cash:0,card:0,cliq:0,credit:0,trade:0,cogs:0,returnedCost:0,purchase:0,purchaseReturns:0,repairParts:0,opening:0,invoiceCount:0,refundsToReconcile:0,expenses:expenses===null?null:0,collected:collections===null?null:0,supplierPaid:supplierPayments===null?null:0,refundPaid:settlements===null?null:0,transferred:settlements===null?null:0};
  const entries=[],issues=[];let missingCosts=0,missingReturnTax=0,invalidSales=0,invalidReturns=0;
  const add=(source,date,desc,debits,credits)=>{
   const convert=(type,items)=>Object.entries(items).filter(([k,n])=>n>0).map(([account,n])=>({account,[type]:n}));
@@ -52,6 +53,13 @@ export function project({sales=[],returns=[],purchases=[],purchaseReturns=[],par
   }
   for(const p of parts){const c=purchaseCost(p,costs);if(c===null){bad(p.id,'تكلفة قطع الصيانة غير متاحة');continue;}summary.repairParts+=c;add('PART/'+p.id,dayOf(p.at),'صرف قطعة للصيانة '+p.intakeId,{wip:c},{inventory:c});}
   for(const p of opened){if(!money(p.qty)||!money(p.costFils)||!money(p.qty*p.costFils)){bad(p.id,'رصيد افتتاحي غير مكتمل');continue;}const n=p.qty*p.costFils;summary.opening+=n;add('OPEN/'+p.id,dayOf(p.at),'اثبات مخزون افتتاحي',{inventory:n},{opening:n});}
+ }
+ if(settlements!==null){
+  for(const x of settlements){
+   if(!validSettlement(x)){summary.refundPaid=null;summary.transferred=null;bad(x.id,'سند تسوية غير مكتمل');continue;}
+   if(x.kind==='refund'){if(summary.refundPaid!==null)summary.refundPaid+=x.amount;add('REFUND-PAY/'+x.id,dayOf(x.at),'صرف مردود '+x.sourceId,{refund:x.amount},{[x.from]:x.amount});}
+   else {if(summary.transferred!==null)summary.transferred+=x.amount;add('TRANSFER/'+x.id,dayOf(x.at),'تحويل موثق',{[x.to]:x.amount},{[x.from]:x.amount});}
+  }
  }
  if(supplierPayments!==null){
   for(const p of supplierPayments){
