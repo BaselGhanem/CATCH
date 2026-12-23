@@ -6,9 +6,10 @@ const config={apiKey:'AIzaSyAkLxyX9UOCk7AwwMdGiZ8ITiR_rKrFfmA',authDomain:'catch
 const app=initializeApp(config),auth=getAuth(app),firestore=getFirestore(app),ref=doc(firestore,'demoWorkspaces','catchmobile');
 const provider=new GoogleAuthProvider();provider.setCustomParameters({prompt:'select_account'});
 const login=document.getElementById('auth-login'),problem=document.getElementById('auth-problem');
-let generation=0,stopData=null,stopMember=null,waiting=false,lastError='';
+let generation=0,stopData=null,stopMember=null,waiting=true,lastError='';
 function message(text){problem.textContent=text;problem.hidden=!text;}
-function syncButton(){login.disabled=waiting;login.textContent=waiting?'جاري تسجيل الدخول…':'الدخول باستخدام Google';}
+function syncButton(){login.disabled=waiting;login.textContent=waiting?'جاري تسجيل الدخول…':'الدخول باستخدام Google';const loader=document.getElementById('catch-auth-loader');loader.hidden=!waiting;document.getElementById('auth-gate').setAttribute('aria-busy',String(waiting));}
+syncButton();
 function clearSubscriptions(){stopData?.();stopMember?.();stopData=null;stopMember=null;}
 const staff=document.getElementById('staff-home');
 function closeStaff(){staff.hidden=true;staff.inert=true;window.catchUnified.clear();}

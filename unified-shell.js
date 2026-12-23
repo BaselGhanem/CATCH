@@ -30,8 +30,8 @@
   const frame=document.createElement('iframe');frame.className='unified-module-frame';
   frame.title=label;frame.referrerPolicy='same-origin';frame.loading='eager';
   frame.setAttribute('sandbox','allow-same-origin allow-scripts allow-forms allow-popups allow-modals allow-downloads');
-  let observe;
-  frame.onload=()=>{
+  let observe;const loader=document.createElement('div');loader.className='catch-module-loader';loader.setAttribute('role','status');loader.setAttribute('aria-live','polite');let badge=document.createElement('div');badge.className='catch-loading-symbol';const img=document.createElement('img');img.src=new URL('assets/catch-mobile-logo.jpeg',root).href;img.alt='CATCH MOBILE';img.width=84;img.height=84;badge.append(img);const labelNode=document.createElement('p');labelNode.textContent='جاري تجهيز '+label;loader.append(badge,labelNode);frame.hidden=true;const ready=()=>{loader.remove();frame.hidden=false;};const safeTimeout=setTimeout(ready,12000);
+  frame.onload=()=>{clearTimeout(safeTimeout);ready();
    observe?.disconnect();
    try{
     const d=frame.contentDocument;if(!d||!d.body||new URL(d.URL).origin!==location.origin)return;
@@ -46,7 +46,7 @@
     observe=new ResizeObserver(fit);observe.observe(d.body);fit();
    }catch{}
   };
-  const url=new URL(path,root);const query=new URLSearchParams(location.search);if(path==='pos/returns.html'){for(const k of ['branch','receipt'])if(query.has(k))url.searchParams.set(k,query.get(k));}frame.src=url.href;target.replaceChildren(frame);
+  const url=new URL(path,root);const query=new URLSearchParams(location.search);if(path==='pos/returns.html'){for(const k of ['branch','receipt'])if(query.has(k))url.searchParams.set(k,query.get(k));}frame.src=url.href;target.replaceChildren(loader,frame);
  }
  function catalog(profile){
   if(profile.role==='owner')return modules;
