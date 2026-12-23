@@ -1,3 +1,4 @@
+import './quick-fab.mjs?v=1';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import {getFirestore,doc,getDocFromServer,runTransaction,onSnapshot} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
@@ -11,7 +12,7 @@ function syncButton(){login.disabled=waiting;login.textContent=waiting?'جاري
 function clearSubscriptions(){stopData?.();stopMember?.();stopData=null;stopMember=null;}
 const staff=document.getElementById('staff-home');
 function closeStaff(){staff.hidden=true;staff.inert=true;window.catchUnified.clear();}
-function lock(){generation++;clearSubscriptions();closeStaff();window.catchERP.deactivate();}
+function lock(){window.CatchQuickFab.disconnect();generation++;clearSubscriptions();closeStaff();window.catchERP.deactivate();}
 function showStaff(profile){
  document.getElementById('auth-gate').hidden=true;staff.hidden=false;staff.inert=false;
  window.catchUnified.staff(profile);
@@ -22,7 +23,7 @@ function denied(text){
 }
 async function connect(user){
  const tag=++generation;
- clearSubscriptions();closeStaff();window.catchERP.deactivate();waiting=true;syncButton();message('');
+ clearSubscriptions();closeStaff();window.CatchQuickFab.disconnect();window.catchERP.deactivate();waiting=true;syncButton();message('');
  const same=()=>tag===generation&&auth.currentUser?.uid===user.uid;
  const path=doc(firestore,'members',user.uid);
  try{
@@ -34,7 +35,7 @@ async function connect(user){
     denied('الحساب ما عنده صلاحية دخول للفروع.');return;
    }
    if(!same())return;
-   waiting=false;syncButton();showStaff(profile);
+   waiting=false;syncButton();showStaff(profile);window.CatchQuickFab.connect(user.uid,profile);
    const grantsKey=JSON.stringify([profile.role,profile.permissions,profile.branchIds]);
    stopMember=onSnapshot(path,{includeMetadataChanges:true},snap=>{
     if(!same()||snap.metadata.fromCache)return;
@@ -54,7 +55,7 @@ async function connect(user){
     tx.set(ref,{state,updatedBy:user.uid});return {state,result};
    });
   }};
-  waiting=false;syncButton();window.catchERP.activate(adapter,initial.exists()?initial.data().state:window.catchERP.blank());
+  waiting=false;syncButton();window.catchERP.activate(adapter,initial.exists()?initial.data().state:window.catchERP.blank());window.CatchQuickFab.connect(user.uid,profile);
   stopMember=onSnapshot(path,{includeMetadataChanges:true},snap=>{
    if(!same()||snap.metadata.fromCache)return;
    const m=snap.data();if(m?.active!==true||m.role!=='owner')denied('صلاحية الدخول انتهت.');

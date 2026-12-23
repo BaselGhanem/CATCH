@@ -6,9 +6,10 @@
 <link rel="stylesheet" href="style.css?v=studio1">
 <link rel="stylesheet" href="workspace.css?v=unified2">
 <link rel="stylesheet" href="invoice.css?v=2">
+<link rel="stylesheet" href="quick-fab.css?v=1">
 <script defer src="unified-shell.js?v=single1"></script>
 <script defer src="app.js?v=single1"></script>
-<script type="module" src="firebase-client.js?v=unified1"></script>
+<script type="module" src="firebase-client.js?v=fab1"></script>
 </head>
 <body>
 <main class="catch-auth" id="auth-gate" aria-labelledby="auth-title">
@@ -39,5 +40,12 @@
 </div>
 <dialog id="dialog" inert><form id="form"><div class="dialog-head"><h2 id="dialog-title"></h2><button class="icon-btn" type="button" id="close-dialog" aria-label="اغلاق">×</button></div><div id="dialog-body"></div><div class="dialog-footer" id="dialog-footer"><button type="button" class="secondary" id="cancel">الغاء</button><button class="primary" type="submit" id="submit">حفظ</button></div></form></dialog>
 <div id="toast" role="status"></div>
+<div id="quickFab" class="quickFab" aria-label="الاجراءات السريعة" hidden>
+<div id="fabMenu" class="fabMenu" aria-label="اختصارات CATCH" hidden>
+<div class="fabHeading"><div><small>CATCH / QUICK ACTIONS</small><strong id="fabContext">اجراءات سريعة</strong></div><button id="fabSettings" type="button" aria-label="تخصيص الاختصارات" title="تخصيص الاختصارات"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="8" cy="7" r="2" fill="currentColor"/><circle cx="16" cy="12" r="2" fill="currentColor"/><circle cx="11" cy="17" r="2" fill="currentColor"/></svg></button></div><div id="fabActionList"></div><section id="fabCustomize" hidden></section><div class="fabHint">اضغط مطولا واسحب لاختيار الاجراء</div>
+</div><div class="fabControls">
+<button id="fabMove" type="button" aria-label="اسحب لتغيير موقع الزر" title="اسحب لتغيير موقع الزر"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="7" r="1.5"/><circle cx="15" cy="7" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="17" r="1.5"/><circle cx="15" cy="17" r="1.5"/></svg></button><button id="fabExpand" type="button" aria-label="فتح الاختصارات" aria-controls="fabMenu" aria-expanded="false" title="الاختصارات" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 14 6-6 6 6"/></svg></button>
+<button id="fabToggle" class="fabToggle" type="button" aria-label="اجراء سريع" aria-controls="fabMenu" aria-expanded="false" title="اجراء سريع - اضغط مطولا للاختصارات" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg><span id="fabBadge" hidden></span></button>
+</div></div>
 </body>
 </html>

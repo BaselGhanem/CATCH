@@ -81,12 +81,13 @@ async function fetchIntakes(c,id=''){
  })));
 }
 async function fetchRequests(c){
- use(c);const review=$('scope').value==='review'&&c.review,kind=$('review-kind').value;
+ use(c);delete $('request-list').dataset.fabPending;const review=$('scope').value==='review'&&c.review,kind=$('review-kind').value;
  const source=collection(c,'operationRequests');
  const clauses=[fs.where('kind','==',kind)];if(!review)clauses.push(fs.where('actor','==',c.uid));
  // Equality-only rule-safe queries; no composite index is required.
  const res=await fs.getDocsFromServer(fs.query(source,...clauses,fs.limit(100)));use(c);
  const docs=res.docs.filter(x=>Object.hasOwn(kinds,x.data().kind)).sort((a,b)=>(b.data().at?.toMillis()??0)-(a.data().at?.toMillis()??0));
+ if(review)$('request-list').dataset.fabPending=String(docs.filter(s=>s.data().status==='pending'&&s.data().actor!==c.uid).length);
  $('request-list').replaceChildren(...(docs.length?docs.map(s=>{
   const d=s.data(),r=row(kinds[d.kind],[statuses[d.status]??d.status,'المرجع: '+d.reference,d.reason,'رقم الطلب: '+s.id,'وقت الطلب: '+time(d.at),...(d.decisionReason?[d.decisionReason]:[])]);
   if(d.status==='pending'&&(d.actor===c.uid||c.review)){
@@ -131,7 +132,7 @@ $('branch-form').onsubmit=e=>{e.preventDefault();work(async()=>{
  $('branch-label').textContent=snap.data().name||branch;$('branch-label').hidden=SINGLE_BRANCH_MODE;$('intake').reset();$('request').reset();
  $('intake').hidden=!ctx.write;$('intake-readonly').hidden=ctx.write;$('request').hidden=!ctx.write;
  $('scope').value='mine';$('scope').options[1].hidden=!ctx.review;
- $('request-list').replaceChildren();$('intake-list').replaceChildren();
+ delete $('request-list').dataset.fabPending;$('request-list').replaceChildren();$('intake-list').replaceChildren();
  $('technician-report')?.remove();const report=el('section');report.id='technician-report';$('workspace').append(report);
  const c=ctx;mountTechnicianReport({container:report,fs,db,branch,uid,lead:c.review,role:c.role,isCurrent:()=>ctx===c});
  status('تعرض الطلبات حتى 100 نتيجة مطابقة.');await fetchIntakes(ctx);

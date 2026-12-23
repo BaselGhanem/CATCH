@@ -28,3 +28,7 @@ Roll back code via an approved revert commit if required; do not roll back or ov
 
 ## Single-store operating mode (23 Dec 2026)
 The current store is the existing `main` branch. Single-store mode binds that branch after server authorization, skips branch selection in all operational modules, hides transfer/comparison/branch creation screens, and associates newly approved employees with `main`. No existing branch, member assignment, historical record, Firebase rule or pricing configuration is changed. Existing branch-aware code remains available for future expansion through the central flag and configuration.
+
+
+## Aurora contextual action dock (23 Dec 2026)
+Shared FAB on the authenticated CATCH shell, mirroring the Ratibi Aurora glass styling and interaction: drag/move, hold-and-slide action selection, spring transitions, scroll compaction, keyboard accessibility, context-aware favorites, role-filtered navigation and local account-scoped cosmetic preferences. Direct actions only focus/open existing supported screens or safe functions; no implicit financial submissions. The badge shows verified pending review operations from the currently loaded maintenance/finance result only. No Firebase rule or business record changes.

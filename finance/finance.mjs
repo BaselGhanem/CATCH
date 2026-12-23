@@ -31,7 +31,7 @@ const recon=bindReconciliation({db,context:()=>({uid:user?.uid,b:$('branch').val
 const planning=bindPlanning({db,context:()=>({uid:user?.uid,b:$('branch').value,from:$('from').value,to:$('to').value,epoch}),can:p=>p==='planning.owner'?owner():(has('finance.read')&&has('sales.read')&&has('cost.read')&&has('profit.read')),run:work,readPeriod:(a,b)=>readPeriod(store(),a,b),notify:say,table});
 const store=()=>({uid:user?.uid,b:$('branch').value,revision:epoch});
 const valid=t=>t.uid===user?.uid&&t.b===$('branch').value&&t.revision===epoch;
-function clear(){report=null;reportContext=null;taxReport=null;$('taxExport').disabled=true;agingReport=null;statementReport=null;$('agingExport').disabled=true;$('statementExport').disabled=true;for(const id of ['taxSummary','taxRows','taxIssues','statementProfit','statementTender','statementCoverage','agedDetails','repairAgedRows','payableRows','payableDetails','kpis','coverage','issues','journalRows','balance','agedRows','reqRows','supplierRows','supplierDetails'])$(id).replaceChildren();$('csv').disabled=true;$('xlsx').disabled=true;}
+function clear(){delete $('reqRows').dataset.fabPending;report=null;reportContext=null;taxReport=null;$('taxExport').disabled=true;agingReport=null;statementReport=null;$('agingExport').disabled=true;$('statementExport').disabled=true;for(const id of ['taxSummary','taxRows','taxIssues','statementProfit','statementTender','statementCoverage','agedDetails','repairAgedRows','payableRows','payableDetails','kpis','coverage','issues','journalRows','balance','agedRows','reqRows','supplierRows','supplierDetails'])$(id).replaceChildren();$('csv').disabled=true;$('xlsx').disabled=true;}
 function table(parent,headers,rows){
  parent.replaceChildren();if(!rows.length){parent.append(el('p','لا توجد سجلات مطابقة.'));return;}
  const wrap=el('div','');wrap.className='finance-table';const t=el('table',''),head=el('thead',''),hr=el('tr',''),body=el('tbody','');
@@ -164,7 +164,7 @@ $('expenseCategory').replaceChildren(...Object.entries(expenseCategories).map(([
 $('expenseMethod').replaceChildren(...Object.entries(expenseMethods).map(([k,v])=>new Option(v,k)));
 function updateKind(){const k=$('kind').value,isExpense=k==='expense_request';$('reqForm').hidden=!canOpen(k);$('expenseFields').hidden=!isExpense;$('expenseAmount').required=isExpense;$('reference').maxLength=isExpense?80:128;$('reqRows').replaceChildren();}
 async function loadRequests(){
- const t=store(),k=$('kind').value;
+ delete $('reqRows').dataset.fabPending;const t=store(),k=$('kind').value;
  if(!canList(k)){say('لا يوجد وصول الى هذه الطلبات للحساب.');return;}
  const filter=[where('kind','==',k),...(reviewer(k)?[]:[where('actor','==',t.uid)])];
  const snap=await getDocsFromServer(query(BC(t.b,'operationRequests'),...filter,limit(100)));
@@ -172,6 +172,7 @@ async function loadRequests(){
  const posted=k==='expense_request'?await mapConcurrent([...expenseDetails.keys()],async id=>(await getDocFromServer(B(t.b,'expenseReceipts',id))).data()):new Map();
  if(!valid(t)||k!==$('kind').value)return;
  const rows=snap.docs.sort((a,b)=>(b.data().at?.seconds??0)-(a.data().at?.seconds??0));
+ if(reviewer(k))$('reqRows').dataset.fabPending=String(rows.filter(row=>row.data().status==='pending'&&row.data().actor!==t.uid).length);
  $('reqRows').replaceChildren();
  for(const row of rows){const d=row.data(),article=el('article',''),status={pending:'بانتظار',approved:'موافق عليه - غير مرحل',rejected:'مرفوض',cancelled:'ملغى'};
  const intent=expenseDetails.get(row.id),receipt=posted.get(row.id);
