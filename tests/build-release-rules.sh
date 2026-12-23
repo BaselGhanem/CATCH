@@ -11,5 +11,9 @@ python3 tests/reduce-rule-payloads.py "$tmpdir/auth.rules" "$tmpdir/payload.rule
 python3 tests/factor-rule-doc-paths.py "$tmpdir/payload.rules" "$tmpdir/docs.rules"
 python3 tests/factor-rule-schemas.py "$tmpdir/docs.rules" "$tmpdir/schemas.rules"
 python3 tests/factor-rule-accessors.py "$tmpdir/schemas.rules" "$tmpdir/accessors.rules"
-python3 tests/build-publish-rules.py "$tmpdir/accessors.rules" firestore.publish.rules
-python3 tests/verify-publish-rules.py "$tmpdir/accessors.rules" firestore.publish.rules
+python3 tests/factor-rule-literal-lists.py "$tmpdir/accessors.rules" "$tmpdir/lists.rules"
+python3 tests/factor-rule-local-symbols.py "$tmpdir/lists.rules" "$tmpdir/local-symbols.rules"
+python3 tests/factor-rule-strings.py "$tmpdir/local-symbols.rules" "$tmpdir/strings.rules"
+python3 tests/dedupe-rule-helpers.py "$tmpdir/strings.rules" "$tmpdir/dedupe.rules"
+python3 tests/build-publish-rules.py "$tmpdir/dedupe.rules" firestore.publish.rules
+python3 tests/verify-publish-rules.py "$tmpdir/dedupe.rules" firestore.publish.rules

@@ -1,0 +1,10 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {classifyExchangeSources,validatedExchangeReversal,verifiedExchangeCost} from './exchange-reversal-model.mjs';
+const t=new Date('2026-12-23T08:00:00Z'),t2=new Date('2026-12-23T09:00:00Z');
+const s={id:'x',number:7,actor:'seller',format:'spark-exchange-v1',qty:1,sku:'new',serial:'o',inSku:'used',inImei:'i',costVersion:'cost',total:100,tax:5,tradeCredit:70,paid:{cash:10,card:20,cliq:0},at:t};
+const r={id:'x',saleNumber:7,saleAt:t,actor:'owner',approvedBy:'manager',intentId:'a',at:t2,format:'exchange-reversal-v1',sku:s.sku,serial:s.serial,inSku:s.inSku,inImei:s.inImei,costVersion:s.costVersion,total:s.total,tax:s.tax,tradeCredit:s.tradeCredit,paid:s.paid};
+const p={saleId:'x',method:'card',amount:20,reference:'e',actor:'owner',at:t2};
+test('reversal removes full gross and incoming trade-in cost, accrues monetary liability only',()=>{const v=validatedExchangeReversal(r,s);assert.equal(v.refundDue,30);assert.deepEqual(v.debit,{returns:95,tax:5});assert.deepEqual(v.credit,{inventory:70,refund:30});assert.equal(v.originalActor,'seller');assert.deepEqual(verifiedExchangeCost(v,{productId:'new',serial:'o',costFils:40}),{amount:40,debit:{inventory:40},credit:{cogs:40}});});
+test('actual payout separately debits refund liability and credits actual tender',()=>{const v=classifyExchangeSources({reversals:[r],payouts:[p],originals:new Map([['x',s]])});assert.equal(v.issues.length,0);assert.deepEqual(v.payouts[0].credit,{card:20});assert.deepEqual(v.payouts[0].debit,{refund:20});});
+test('wrong tender or source not counted and duplicate references excluded',()=>{const v=classifyExchangeSources({reversals:[r],payouts:[p,{...p,method:'cash',amount:10}],originals:new Map([['x',s]])});assert.equal(v.payouts.length,0);assert.equal(v.issues.length,1);assert.equal(validatedExchangeReversal({...r,total:101},s),null);assert.equal(classifyExchangeSources({reversals:[r],payouts:[{...p,amount:21}],originals:new Map([['x',s]])}).payouts.length,0);});

@@ -1,3 +1,4 @@
+import {classifyExchangeSources} from './exchange-reversal-model.mjs';
 import {isCreditReturn} from '../payments/credit-refund-model.mjs';
 import {validRepairPayment} from './repair-finance-model.mjs?v=20261223-3';
 import {validSettlement} from './settlements-model.mjs?v=basket3';
@@ -10,7 +11,7 @@ export function fils(value){
  if(n>1000000000)throw Error('المبلغ خارج النطاق.');
  return n;
 }
-export function reconcile(session,{sales=[],collections=[],expenses=[],returns=[],supplierPayments=[],settlements=[],payrollPayments=[],repairPayments=[]}){
+export function reconcile(session,{sales=[],collections=[],expenses=[],returns=[],supplierPayments=[],settlements=[],payrollPayments=[],repairPayments=[],exchangeReversals=[],exchangeParents=exchangeReversals,exchangePayouts=[],exchangeOriginals=new Map(),exchangeIssues=[]}){
  if(!valid(session.openingCash))throw Error('رصيد افتتاحي غير صالح.');
  const inflows={cash:0,card:0,cliq:0},outflows={cash:0,card:0,cliq:0},invoice={cash:0,card:0,cliq:0},payment={cash:0,card:0,cliq:0};
  const scoped=rows=>rows.filter(r=>r.actor===session.actor);
@@ -33,6 +34,11 @@ export function reconcile(session,{sales=[],collections=[],expenses=[],returns=[
   else if(x.kind==='refund_mixed'){for(const k of channels){safeAdd(refundOut,k,x.allocation[k]);safeAdd(outflows,k,x.allocation[k]);}}
   else {if(channels.includes(x.from)){safeAdd(transferOut,x.from,x.amount);safeAdd(outflows,x.from,x.amount);}if(channels.includes(x.to)){safeAdd(transferIn,x.to,x.amount);safeAdd(inflows,x.to,x.amount);}}
  }
+ const xr=classifyExchangeSources({reversals:exchangeParents??[],payouts:exchangePayouts??[],originals:exchangeOriginals});
+ if(exchangeReversals===null||exchangeParents===null||exchangePayouts===null||exchangeIssues.length||xr.issues.length)throw Error('مصادر الغاء الاستبدال ورد الفرق غير مكتملة.');
+ const current=new Set(exchangeReversals.map(r=>r.id));
+ for(const r of scoped(xr.reversals.filter(r=>current.has(r.id)))){if(!valid(refundReview+r.refundDue))throw Error('قيمة رد فرق الاستبدال غير صالحة.');refundReview+=r.refundDue;}
+ for(const p of scoped(xr.payouts)){safeAdd(refundOut,p.method,p.amount);safeAdd(outflows,p.method,p.amount);}
  for(const r of scoped(returns)){const amount=isCreditReturn(r)?r.refundDue:r.total;if(!valid(amount)||!valid(refundReview+amount))throw Error('سجل مردود غير صالح.');refundReview+=amount;}
  for(const k of channels){safeAdd(inflows,k,invoice[k]);safeAdd(inflows,k,payment[k]);}
  const expected=Object.fromEntries(channels.map(k=>[k,(k==='cash'?session.openingCash:0)+inflows[k]-outflows[k]]));

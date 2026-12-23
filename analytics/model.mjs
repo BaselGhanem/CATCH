@@ -1,3 +1,4 @@
+import {validatedExchangeReversal} from '../finance/exchange-reversal-model.mjs';
 export const DAY=86400000;
 export const dateKey=value=>{
  if(value==null)return null; const d=value?.toDate?.()??new Date(value);
@@ -16,7 +17,7 @@ export function deriveSales(branches,{from,to,sku='',actor='',category=''}){
  const within=x=>{const k=dateKey(x.at);return k&&k>=from&&k<=to};
  const bump=(map,k,amount,sold=0,returned=0)=>{const x=map.get(k)||{gross:0,returns:0,net:0,units:0};x.gross+=amount>0?amount:0;x.returns+=amount<0?-amount:0;x.net+=amount;x.units+=sold-returned;map.set(k,x)};
  for(const b of branches){
-  if(!b.sales||!b.returns){valid=false;continue;}
+  if(!b.sales||!b.returns||b.exchangeReversals===null){valid=false;continue;}
   const matches=(skuId,employee)=> (!sku||sku===skuId)&&(!actor||actor===employee)&&(!category||category===(b.catalog?.get(skuId)?.category??''));
   const productKey=id=>b.catalog?.get(id)?.name||id;
   for(const sale of b.sales){if(!within(sale))continue;const lines=saleLines(sale);if(!lines){unknown++;valid=false;continue;}
@@ -28,6 +29,11 @@ export function deriveSales(branches,{from,to,sku='',actor='',category=''}){
   for(const r of b.returns){if(!within(r))continue;const original=b.originals?.get(r.saleId);const line=original&&saleLines(original)?.find(x=>x.sku===r.sku);
    if(r.format!=='return-spark-v1'||!nonnegative(r.total)||!nonnegative(r.qty)||!r.qty||!nonnegative(r.beforeQty)||!line||line.qty<r.beforeQty+r.qty||r.total!==Math.floor(line.total*(r.beforeQty+r.qty)/line.qty)-Math.floor(line.total*r.beforeQty/line.qty)){unmatched++;valid=false;continue;}
    if(!matches(r.sku,original.actor))continue;returns+=r.total;units-=r.qty;bump(groups,r.sku,-r.total,0,r.qty);groups.get(r.sku).name=productKey(r.sku);bump(trend,dateKey(r.at),-r.total,0,r.qty);
+  }
+  const seenExchange=new Set();
+  for(const r of b.exchangeReversals??[]){if(!within(r))continue;const v=validatedExchangeReversal(r,b.originals?.get(r.id));
+   if(!v||seenExchange.has(v.id)){unmatched++;valid=false;continue;}seenExchange.add(v.id);
+   if(!matches(v.sku,v.originalActor))continue;returns+=v.total;units-=1;bump(groups,v.sku,-v.total,0,1);groups.get(v.sku).name=productKey(v.sku);bump(trend,dateKey(v.at),-v.total,0,1);
   }
  }
  return {valid,gross,returns,net:gross-returns,units,invoices:invoices.size,avg:invoices.size?gross/invoices.size:null,soldExTax,saleCost:costKnown?saleCost:null,grossMargin:costKnown&&soldExTax?(soldExTax-saleCost)/soldExTax:null,groups:[...groups.entries()].map(([id,x])=>({id,...x})).sort((a,b)=>b.net-a.net),trend:[...trend.entries()].sort(([a],[b])=>a.localeCompare(b)),unmatched,unknown};

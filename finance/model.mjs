@@ -1,3 +1,4 @@
+import {classifyExchangeSources,verifiedExchangeCost} from './exchange-reversal-model.mjs';
 import {isCreditReturn,validCreditReturn} from '../payments/credit-refund-model.mjs';
 import {allocatedTerms} from '../payments/installment-model.mjs?v=advanced1';
 import {repairMoney,repairKey,validRepairPayment} from './repair-finance-model.mjs?v=20261223-3';
@@ -19,9 +20,10 @@ function purchaseCost(line,costs){
  if(!c||!money(c.costFils)||c.productId!==line.sku||(line.serial&&c.serial!==line.serial))return null;
  const total=c.costFils*line.qty;return money(total)?total:null;
 }
-export function project({sales=[],returns=[],purchases=[],purchaseReturns=[],parts=[],opened=[],expenses=null,collections=null,supplierPayments=null,settlements=null,payrollPayments=null,repairCharges=null,repairPayments=null,costs=new Map(),originals=new Map(),costAllowed=false}){
+export function project({sales=[],returns=[],purchases=[],purchaseReturns=[],parts=[],opened=[],expenses=null,collections=null,supplierPayments=null,settlements=null,payrollPayments=null,repairCharges=null,repairPayments=null,costs=new Map(),originals=new Map(),costAllowed=false,exchangeReversals=[],exchangeParents=exchangeReversals,exchangePayouts=[],exchangeIssues=[]}){
  const summary={sales:0,returns:0,tax:0,returnTax:0,net:0,cash:0,card:0,cliq:0,credit:0,trade:0,cogs:0,returnedCost:0,purchase:0,purchaseReturns:0,repairParts:0,opening:0,invoiceCount:0,refundsToReconcile:0,expenses:expenses===null?null:0,collected:collections===null?null:0,supplierPaid:supplierPayments===null?null:0,refundPaid:settlements===null?null:0,transferred:settlements===null?null:0,payrollPaid:payrollPayments===null?null:0,repairBilled:repairCharges===null?null:0,repairCollected:repairPayments===null?null:0};
- const entries=[],issues=[];let missingCosts=0,missingReturnTax=0,invalidSales=0,invalidReturns=0;
+ const entries=[],issues=[];
+ summary.exchangeReversed=0;summary.exchangeRefundDue=0;summary.exchangeRefundPaid=0;summary.exchangeTradeReturned=0;let missingCosts=0,missingReturnTax=0,invalidSales=0,invalidReturns=0;
  const add=(source,date,desc,debits,credits)=>{
   const convert=(type,items)=>Object.entries(items).filter(([k,n])=>n>0).map(([account,n])=>({account,[type]:n}));
   const rows=[...convert('debit',debits),...convert('credit',credits)];
@@ -52,6 +54,21 @@ export function project({sales=[],returns=[],purchases=[],purchaseReturns=[],par
   else {const tax=r.total-r.qty*line.unitPrice;summary.returnTax+=tax;add('RETURN/'+r.id,date,'مردود فاتورة '+r.saleNumber,{returns:r.total-tax,tax},credit?{refund:r.refundDue,receivable:r.cancelled}:{refund:r.total});}
   if(costAllowed&&r.condition==='sellable'){const c=purchaseCost(r,costs);if(c===null){missingCosts++;bad(r.id,'تكلفة المردود غير متاحة');}else{summary.returnedCost+=c;add('RET-COST/'+r.id,date,'استرجاع مخزون صالح',{inventory:c},{cogs:c});}}
  }
+ const xr=classifyExchangeSources({reversals:exchangeParents??[],payouts:exchangePayouts??[],originals,costs});
+ const xrPeriod=new Set((exchangeReversals??[]).map(r=>r.id));
+ const exchangeIncomplete=exchangeReversals===null||exchangeParents===null||exchangePayouts===null||exchangeIssues.length>0||xr.issues.length>0;
+ if(exchangeIncomplete){
+  for(const issue of [...exchangeIssues,...xr.issues])bad('EXCHANGE',issue);
+  if(exchangeReversals===null||exchangeParents===null||exchangePayouts===null)bad('EXCHANGE','مصدر الغاء الاستبدال او رد فرق السعر غير متاح');
+  invalidReturns++;summary.exchangeReversed=null;summary.exchangeRefundDue=null;summary.exchangeRefundPaid=null;summary.exchangeTradeReturned=null;summary.refundPaid=null;
+ }
+ for(const r of xr.reversals.filter(v=>xrPeriod.has(v.id))){
+  summary.returns+=r.total;summary.returnTax+=r.tax;summary.refundsToReconcile+=r.refundDue;
+  if(summary.exchangeReversed!==null){summary.exchangeReversed+=r.total;summary.exchangeRefundDue+=r.refundDue;summary.exchangeTradeReturned+=r.tradeCredit;}
+  add('EXCHANGE-REVERSAL/'+r.id,dayOf(r.at),'الغاء استبدال موثق',r.debit,r.credit);
+  if(costAllowed){const c=verifiedExchangeCost(r,costs.get(r.costVersion));if(c===null){missingCosts++;bad(r.id,'تكلفة الجهاز المسترجع من الاستبدال غير متاحة');}else{summary.returnedCost+=c.amount;add('EXCHANGE-COST/'+r.id,dayOf(r.at),'استرجاع تكلفة الجهاز المباع',c.debit,c.credit);}}
+ }
+ for(const p of xr.payouts){if(summary.refundPaid!==null)summary.refundPaid+=p.amount;if(summary.exchangeRefundPaid!==null)summary.exchangeRefundPaid+=p.amount;add('EXCHANGE-PAYOUT/'+p.id,dayOf(p.at),'رد فرق استبدال موثق',p.debit,p.credit);}
  if(costAllowed){
   for(const [records,key,prefix,reverse] of [[purchases,'purchase','PUR',false],[purchaseReturns,'purchaseReturns','PUR-RETURN',true]])for(const p of records){
    if(!money(p.totalFils)||!money(p.qty)||!money(p.costFils)||p.qty*p.costFils!==p.totalFils){bad(p.id,'حركة توريد غير مكتملة');continue;}
@@ -109,6 +126,7 @@ export function project({sales=[],returns=[],purchases=[],purchaseReturns=[],par
    add('PAYROLL/'+p.id,dayOf(p.at),'صافي رواتب مدفوعة - حركة موثقة',{payroll:p.amount},{[p.method]:p.amount});
   }
  }
+ if(exchangeIncomplete){summary.returns=null;summary.returnTax=null;summary.refundsToReconcile=null;}
  summary.net=missingReturnTax||invalidSales||invalidReturns?null:summary.sales-summary.tax-summary.returns+summary.returnTax;
  summary.gross=costAllowed&&!missingCosts&&summary.net!==null?summary.net-summary.cogs+summary.returnedCost:null;
  const totals={};for(const e of entries)for(const r of e.rows){const a=totals[r.account]??={debit:0,credit:0};a.debit+=r.debit??0;a.credit+=r.credit??0;}

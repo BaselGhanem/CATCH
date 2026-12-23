@@ -1,3 +1,5 @@
+import {mountExchangeReversal} from './exchange-reversal.mjs';
+import * as reversalFs from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
@@ -23,8 +25,11 @@ onAuthStateChanged(auth,async u=>{
  const t=++epoch;user=u;profile=null;reset();$('workspace').hidden=true;$('login').hidden=!!u;$('logout').hidden=!u;
  if(!u){msg('سجل الدخول بحساب Google مصرح.');return;}
  try{const m=(await getDocFromServer(doc(db,'members',u.uid))).data();if(t!==epoch)return;
-  if(!m?.active||m.role!=='owner')throw Error('تسجيل الاستبدال المركب للمالك. الموافقة على التقييم تكون من مراجع ثاني.');
-  if(SINGLE_BRANCH_MODE){const b=await verifyStoreBranch(db,doc,getDocFromServer,m);if(t!==epoch)return;bindStoreField($('branch'),b);}profile=m;$('workspace').hidden=false;msg('افتح طلب تقييم جهاز مستعمل معتمد وغير منفذ.');
+  const owner=m?.role==='owner',review=m?.role==='branch_manager'&&m.permissions?.includes('sales.approve')&&m.permissions?.includes('sales.read');
+  if(!m?.active||!owner&&!review)throw Error('تسجيل الاستبدال للمالك ومراجعة الالغاء لمدير المحل المصرح.');
+  if(SINGLE_BRANCH_MODE){const b=await verifyStoreBranch(db,doc,getDocFromServer,m);if(t!==epoch)return;bindStoreField($('branch'),b);}profile=m;$('workspace').hidden=false;$('find').hidden=!owner;
+  const panel=document.getElementById('exchange-reversal-panel');mountExchangeReversal({container:panel,db,fs:reversalFs,branch:STORE_BRANCH_ID,uid:u.uid,owner,canReview:owner||review,isCurrent:()=>t===epoch});
+  msg(owner?'افتح طلب تقييم جهاز مستعمل معتمد وغير منفذ.':'مراجعة الغاء الاستبدال المكتمل.');
  }catch(e){if(t===epoch)msg(e.message);}
 });
 async function load(b,id,uid,current){

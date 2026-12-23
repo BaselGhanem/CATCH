@@ -1681,6 +1681,58 @@ service cloud.firestore {
           && approval.reason == d.reason && approval.actor == d.actor && approval.status == 'pending'
           && approval.at == request.time;
       }
+      function supAllocationMaster(b,id) {
+        return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/supplierAllocatedPayments/$(id);
+      }
+      function supAllocationChild(reference,index) {
+        return 'spa-' + reference + '-' + (index == 0 ? '1' : '2');
+      }
+      function supAllocationLine(b,supplierId,x) {
+        let source = get(procReceipt(b,x.receiptId)).data;
+        return x.keys().hasOnly(['receiptId','amount','beforePaid','net']) && refId(x.receiptId)
+          && source.supplierId == supplierId && x.amount is int && x.amount > 0
+          && x.beforePaid is int && x.beforePaid >= 0 && x.net is int && x.net <= source.totalFils
+          && x.beforePaid + x.amount <= x.net;
+      }
+      function supAllocationIntent(b,id,d) {
+        let a = getAfter(supPayApproval(b,id)).data;
+        let l = d.allocations;
+        return d.keys().hasOnly(['reference','supplierId','amount','method','reason','actor','at','allocations'])
+          && refId(d.reference) && d.reference.size() <= 80 && id == 'sup-' + d.reference && refId(d.supplierId)
+          && l is list && l.size() == 2 && l[0].receiptId != l[1].receiptId
+          && supAllocationLine(b,d.supplierId,l[0]) && supAllocationLine(b,d.supplierId,l[1])
+          && sparkMoney(d.amount) && d.amount == l[0].amount + l[1].amount
+          && d.method in ['cash','card','cliq'] && note(d.reason) && d.actor == request.auth.uid && d.at == request.time
+          && !exists(supPayApproval(b,id)) && a.kind == 'supplier_payment' && a.reference == id
+          && a.reason == d.reason && a.actor == d.actor && a.status == 'pending' && a.at == request.time;
+      }
+      function supAllocationMasterPost(b,id,d) {
+        let i = get(supPayIntent(b,id)).data;
+        let a = get(supPayApproval(b,id)).data;
+        let p = getAfter(supPayReceipt(b,supAllocationChild(d.reference,0))).data;
+        let q = getAfter(supPayReceipt(b,supAllocationChild(d.reference,1))).data;
+        return d.keys().hasOnly(['reference','supplierId','amount','method','allocations','actor','approvedBy','at'])
+          && d.reference == i.reference && d.supplierId == i.supplierId && d.amount == i.amount
+          && d.method == i.method && d.allocations == i.allocations && d.actor == i.actor
+          && d.actor == request.auth.uid && d.at == request.time
+          && a.kind == 'supplier_payment' && a.reference == id && a.actor == d.actor && a.status == 'approved'
+          && d.approvedBy == a.decidedBy && a.decidedBy != d.actor && a.decidedAt >= i.at
+          && p.allocationId == id && p.allocationIndex == 0 && p.at == request.time
+          && q.allocationId == id && q.allocationIndex == 1 && q.at == request.time;
+      }
+      function supAllocationReceipt(b,id,d) {
+        let p = supAllocationMaster(b,d.allocationId);
+        let m = getAfter(p).data;
+        let x = m.allocations[d.allocationIndex];
+        let bal = getAfter(supPayBalance(b,d.receiptId)).data;
+        return d.keys().hasOnly(['reference','receiptId','supplierId','amount','method','actor','approvedBy','at','allocationId','allocationIndex'])
+          && d.allocationIndex in [0,1] && id == supAllocationChild(d.reference,d.allocationIndex)
+          && d.allocationId == 'sup-' + d.reference && !exists(p) && m.at == request.time
+          && d.reference == m.reference && d.supplierId == m.supplierId && d.method == m.method
+          && d.actor == m.actor && d.actor == request.auth.uid && d.approvedBy == m.approvedBy && d.at == request.time
+          && d.receiptId == x.receiptId && d.amount == x.amount && bal.at == request.time && bal.lastId == id
+          && bal.paid == x.beforePaid + x.amount && x.net == supPayNet(b,d.receiptId) && bal.paid <= x.net;
+      }
       function supPayApprovalNew(b,id,d) {
         let p = supPayIntent(b,id);
         let i = getAfter(p).data;
@@ -1766,7 +1818,7 @@ service cloud.firestore {
       }
       match /{branchId}/supplierPaymentIntents/{id} {
         allow get: if supPayRead(branchId);
-        allow create: if supPayWrite(branchId) && refId(id) && supPayIntentShape(branchId,id,request.resource.data);
+        allow create: if supPayWrite(branchId) && refId(id) && ('allocations' in request.resource.data ? supAllocationIntent(branchId,id,request.resource.data) : supPayIntentShape(branchId,id,request.resource.data));
         allow list, update, delete: if false;
       }
       match /{branchId}/supplierPaymentApprovals/{id} {
@@ -1778,9 +1830,14 @@ service cloud.firestore {
             || (request.resource.data.status in ['approved','rejected'] && resource.data.actor != request.auth.uid && owner()));
         allow delete: if false;
       }
+      match /{branchId}/supplierAllocatedPayments/{id} {
+        allow get: if supPayRead(branchId);
+        allow create: if supPayWrite(branchId) && refId(id) && supAllocationMasterPost(branchId,id,request.resource.data);
+        allow list, update, delete: if false;
+      }
       match /{branchId}/supplierPaymentReceipts/{id} {
         allow get, list: if supPayRead(branchId);
-        allow create: if supPayWrite(branchId) && refId(id) && supPayPost(branchId,id,request.resource.data);
+        allow create: if supPayWrite(branchId) && refId(id) && ('allocationId' in request.resource.data ? supAllocationReceipt(branchId,id,request.resource.data) : supPayPost(branchId,id,request.resource.data));
         allow update, delete: if false;
       }
       match /{branchId}/supplierPaidBalances/{id} {
@@ -2472,6 +2529,122 @@ service cloud.firestore {
           && request.resource.data.updatedAt == request.time
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','saleId','lastExchangeId','updatedAt'])
           && exDeviceLink(branchId,request.resource.data.lastExchangeId,imei,resource.data,request.resource.data);
+      }
+    }
+    // Exact completed exchange reversal and independent documented tender payouts.
+    match /erp/catchmobile/branches {
+      function xrAccess(b,role) {
+        let m = me();
+        let s = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)).data;
+        return signed() && sparkRealBranch(b) && s.active == true && m.active == true
+          && (role == 'post' ? m.role == 'owner' :
+            (m.role == 'owner' || (b in m.branchIds && 'branch.read' in m.permissions &&
+              (role == 'review' ? m.role == 'branch_manager' && 'sales.approve' in m.permissions :
+                ('sales.read' in m.permissions || 'finance.read' in m.permissions)))));
+      }
+      function xrPath(b,id) {
+        return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/exchangeReversals/$(id);
+      }
+      function xrIntent(b,id) {
+        return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/exchangeReversalIntents/$(id);
+      }
+      function xrDevicePath(b,id) {
+        return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/devices/$(id);
+      }
+      function xrStockPath(b,id) {
+        return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/inventory/$(id);
+      }
+      function xrStockAfter(b,id,sku) {
+        let n = getAfter(xrStockPath(b,sku)).data;
+        return n.lastExchangeReversalId == id && n.updatedAt == request.time;
+      }
+      function xrDeviceAfter(b,id,imei) {
+        let n = getAfter(xrDevicePath(b,imei)).data;
+        return n.lastExchangeReversalId == id && n.updatedAt == request.time;
+      }
+      function xrPostValid(b,id,d) {
+        let s = get(sparkSale(b,id)).data;
+        let i = get(xrIntent(b,d.intentId)).data;
+        return xrAccess(b,'post') && s.format == 'spark-exchange-v1' && i.saleId == id
+          && i.status == 'approved' && i.actor == request.auth.uid && i.decidedBy != i.actor
+          && d == {'format':'exchange-reversal-v1','intentId':d.intentId,'actor':request.auth.uid,
+            'approvedBy':i.decidedBy,'at':request.time,'saleNumber':s.number,'saleAt':s.at,
+            'sku':s.sku,'serial':s.serial,'costVersion':s.costVersion,'inSku':s.inSku,'inImei':s.inImei,
+            'total':s.total,'tax':s.tax,'tradeCredit':s.tradeCredit,'paid':s.paid}
+          && xrStockAfter(b,id,s.inSku) && xrStockAfter(b,id,s.sku)
+          && xrDeviceAfter(b,id,s.inImei) && xrDeviceAfter(b,id,s.serial);
+      }
+      function xrFresh(b,id,d) {
+        return signed() && d.format == 'exchange-reversal-v1' && d.actor == request.auth.uid
+          && d.at == request.time && !exists(xrPath(b,id));
+      }
+      function xrStock(b,id,sku,n,o) {
+        let d = getAfter(xrPath(b,id)).data;
+        return xrFresh(b,id,d) && o.productId == sku && n.qty is int && n.qty >= 0
+          && ((d.inSku == sku && n.qty == o.qty - 1) || (d.sku == sku && n.qty == o.qty + 1));
+      }
+      function xrDevice(b,id,imei,n,o) {
+        let d = getAfter(xrPath(b,id)).data;
+        return xrFresh(b,id,d) && o.lastExchangeId == id && o.updatedAt == d.saleAt
+          && ((d.inImei == imei && o.productId == d.inSku && o.exchangeId == id && o.costVersion == id
+            && o.status == 'متوفر' && n.status == 'اعيد للعميل')
+          || (d.serial == imei && o.productId == d.sku && o.saleId == id && o.costVersion == d.costVersion
+            && o.status == 'مباع' && n.status == 'متوفر'));
+      }
+      function xrPayoutPath(b,id,method) {
+        return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/exchangeReversals/$(id)/payouts/$(method);
+      }
+      function xrEvidencePath(b,reference) {
+        return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/exchangeRefundEvidence/$(reference);
+      }
+      function xrPay(b,id,method,d) {
+        let r = get(xrPath(b,id)).data;
+        let p = xrEvidencePath(b,d.reference);
+        return xrAccess(b,'post') && r.format == 'exchange-reversal-v1'
+          && method in ['cash','card','cliq'] && sparkMoney(d.amount) && d.amount > 0 && d.amount == r.paid[method]
+          && refId(d.reference) && note(d.note) && d.actor == request.auth.uid && d.at == request.time
+          && d.keys().hasOnly(['amount','reference','note','actor','at'])
+          && !exists(p) && getAfter(p).data == {'saleId':id,'method':method,'at':request.time};
+      }
+      match /{branchId}/exchangeReversalIntents/{id} {
+        allow get, list: if xrAccess(branchId,'read');
+        allow create: if xrAccess(branchId,'post') && refId(id) && refId(request.resource.data.saleId)
+          && request.resource.data.keys().hasOnly(['saleId','reason','actor','at','status','decidedBy','decidedAt','decisionReason'])
+          && opened(request.resource.data) && get(sparkSale(branchId,request.resource.data.saleId)).data.format == 'spark-exchange-v1'
+          && !exists(xrPath(branchId,request.resource.data.saleId));
+        allow update: if xrAccess(branchId,'review') && resource.data.actor != request.auth.uid
+          && decided(resource.data,request.resource.data,['approved','rejected']);
+        allow delete: if false;
+      }
+      match /{branchId}/exchangeReversals/{saleId} {
+        allow get, list: if xrAccess(branchId,'read');
+        allow create: if refId(request.resource.data.intentId) && xrPostValid(branchId,saleId,request.resource.data);
+        allow update, delete: if false;
+        match /payouts/{method} {
+          allow get, list: if xrAccess(branchId,'read');
+          allow create: if xrPay(branchId,saleId,method,request.resource.data);
+          allow update, delete: if false;
+        }
+      }
+      match /{branchId}/exchangeRefundEvidence/{reference} {
+        allow get: if xrAccess(branchId,'read');
+        allow create: if xrAccess(branchId,'post') && refId(reference)
+          && request.resource.data.keys().hasOnly(['saleId','method','at'])
+          && refId(request.resource.data.saleId) && request.resource.data.method in ['cash','card','cliq']
+          && request.resource.data.at == request.time
+          && getAfter(xrPayoutPath(branchId,request.resource.data.saleId,request.resource.data.method)).data.reference == reference
+          && getAfter(xrPayoutPath(branchId,request.resource.data.saleId,request.resource.data.method)).data.at == request.time;
+        allow update, delete: if false;
+      }
+      match /{branchId}/inventory/{sku} {
+        allow update: if refId(request.resource.data.lastExchangeReversalId) && request.resource.data.updatedAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qty','lastExchangeReversalId','updatedAt'])
+          && xrStock(branchId,request.resource.data.lastExchangeReversalId,sku,request.resource.data,resource.data);
+      }
+      match /{branchId}/devices/{imei} {
+        allow update: if refId(request.resource.data.lastExchangeReversalId) && request.resource.data.updatedAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','lastExchangeReversalId','updatedAt'])
+          && xrDevice(branchId,request.resource.data.lastExchangeReversalId,imei,request.resource.data,resource.data);
       }
     }
     // Local rule group: expenseIntents, expenseReceipts

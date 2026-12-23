@@ -1,4 +1,5 @@
-import {doc,collection,query,where,orderBy,limit,getDocFromServer,getDocsFromServer,runTransaction,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
+import {exchangeCoverage} from './exchange-coverage.mjs';
+import {doc,collection,query,where,orderBy,limit,getDocFromServer,getDocsFromServer,runTransaction,serverTimestamp,Timestamp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import {fils,reconcile} from './cash-model.mjs?v=basket3';
 const $=id=>document.getElementById(id), el=(tag,txt)=>{const e=document.createElement(tag);e.textContent=txt;return e;};
 const money=n=>new Intl.NumberFormat('en-JO',{minimumFractionDigits:3,maximumFractionDigits:3}).format(n/1000)+' JOD';
@@ -38,7 +39,11 @@ export function bindCash({db,identity,can,run,notify}){
   if(!from?.toMillis)throw Error('وقت افتتاح الجلسة غير متاح.');
   const read=async k=>{const filters=[where('at','>=',from)];if(to)filters.push(where('at','<',to));const s=await getDocsFromServer(query(col(t.b,k),...filters,limit(501)));if(s.size>500)throw Error('اكثر من 500 سجل في '+k+'؛ لا يمكن عرض مطابقة ناقصة.');return s.docs.map(x=>x.data());};
   let data;
-  try{const [sales,collections,expenses,returns,supplierPayments,settlements,payrollPayments,repairPayments]=await Promise.all(['salesReceipts','installmentPayments','expenseReceipts','approvedReturns','supplierPaymentReceipts','settlementReceipts','payrollCashMovements','repairPaymentReceipts'].map(read));data=reconcile(d,{sales,collections,expenses,returns,supplierPayments,settlements,payrollPayments,repairPayments});}
+  try{const [sales,collections,expenses,returns,supplierPayments,settlements,payrollPayments,repairPayments]=await Promise.all(['salesReceipts','installmentPayments','expenseReceipts','approvedReturns','supplierPaymentReceipts','settlementReceipts','payrollCashMovements','repairPaymentReceipts'].map(read));const xr=await exchangeCoverage({low:from.toMillis(),high:to?.toMillis()??Date.now()+1,
+   readParents:async h=>{const q=await getDocsFromServer(query(col(t.b,'exchangeReversals'),where('at','<',Timestamp.fromMillis(h)),limit(501)));return q.docs.map(x=>({...x.data(),id:x.id}));},
+   readPayout:async(id,method)=>(await getDocFromServer(ref(t.b,'exchangeReversals',id,'payouts',method))).data(),
+   readOriginal:async id=>(await getDocFromServer(ref(t.b,'salesReceipts',id))).data()});
+   data=reconcile(d,{sales,collections,expenses,returns,supplierPayments,settlements,payrollPayments,repairPayments,exchangeReversals:xr.reversals,exchangeParents:xr.parents,exchangePayouts:xr.payouts,exchangeOriginals:xr.originals,exchangeIssues:xr.issues});}
   catch(err){if(valid(t))$('cashEvidence').replaceChildren(el('p','لم تكتمل المطابقة؛ لا يتم اظهار رصيد ناقص. '+err.message));return;}
   if(!valid(t))return;selected=d;
   const card=$('cashEvidence');card.replaceChildren(el('h3','مطابقة '+(d.label??d.actor)),el('p',time(from)+' — '+(to?time(to):'الآن (مؤقت)')));

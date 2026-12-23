@@ -1,3 +1,4 @@
+import {validatedExchangeReversal} from '../finance/exchange-reversal-model.mjs';
 // Read-only operational intelligence. All quantity and customer claims are scoped to verified posted sources.
 import {dateKey,deriveSales,saleLines,DAY} from './model.mjs?v=basket3';
 const int=x=>Number.isSafeInteger(x)&&x>=0;
@@ -53,6 +54,12 @@ function branchFlows(b,opts){
   if(!k||k<opts.from||k>opts.to||ids.has('r/'+ret.id)||!['sellable','damaged'].includes(ret.condition)||!int(ret.qty)||ret.qty===0){valid=false;continue;}
   ids.add('r/'+ret.id);const r=row(ret.sku);r.returned+=ret.qty;
   if(ret.condition==='sellable'){r.sellable+=ret.qty;latest(r,'latestReturn',ret);}
+ }
+ for(const ret of b.exchangeReversals??[]){
+  const k=dateKey(ret.at),v=validatedExchangeReversal(ret,b.originals?.get(ret.id));
+  if(!k||k<opts.from||k>opts.to||ids.has('x/'+ret.id)||!v){valid=false;continue;}
+  ids.add('x/'+ret.id);const r=row(v.sku);r.returned+=1;r.sellable+=1;latest(r,'latestReturn',ret);
+  // Incoming trade-in physically returned; not sold, and serial turnover is not reconstructed.
  }
  return {valid,rows};
 }

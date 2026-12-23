@@ -1,3 +1,4 @@
+import {exchangeCoverage,dayBounds} from './exchange-coverage.mjs';
 import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {repairReceivablesAsOf} from './repair-finance-model.mjs?v=20261223-3';
 import {bindRepairFinance} from './repair-finance.mjs?v=20261223-3';
@@ -7,7 +8,7 @@ import {bindReconciliation} from './reconciliation.mjs?v=20261223-4';
 import {bindPayroll} from './payroll.mjs';
 import {receivableAsOf,payableAsOf,periodStatement} from './statements.mjs?v=advanced1';
 import {bindSettlements} from './settlements.mjs';
-import {bindSupplier} from './supplier-payments.mjs?v=20261223-ap';
+import {bindSupplier} from './supplier-payments.mjs?v=allocation1';
 import {bindCash} from './cash.mjs?v=20261223-3';
 import {exportXlsx} from '../exports/xlsx.mjs';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
@@ -45,7 +46,7 @@ function journal(){if(!report)return;const q=$('search').value.trim().toLowerCas
 }
 function show(result,coverage){
  report=result; const s=result.summary;
- const rows=[['فواتير الفترة',s.invoiceCount],['اجمالي الفواتير شامل الضريبة',money(s.sales)],['المردودات المسجلة',money(s.returns)],['صافي المبيعات قبل الضريبة',money(s.net)],['نقد الفواتير',money(s.cash)],['بطاقات الفواتير',money(s.card)],['CliQ الفواتير',money(s.cliq)],['ذمم جديدة',money(s.credit)],['تحصيل اقساط',money(s.collected)],['مردودات الفترة (قبل التسوية)',money(s.refundsToReconcile)],['صرف مردودات موثق',money(s.refundPaid)],['تحويلات موثقة',money(s.transferred)],['قيمة الاستبدال العينية',money(s.trade)],['مصروفات مسجلة ومدفوعة',money(s.expenses)],['مدفوعات الموردين',money(s.supplierPaid)],['صافي رواتب مدفوعة',money(s.payrollPaid)],['مقابل صيانة موثق (دون فصل الضريبة)',money(s.repairBilled)],['قبض صيانة موثق',money(s.repairCollected)]];
+ const rows=[['فواتير الفترة',s.invoiceCount],['اجمالي الفواتير شامل الضريبة',money(s.sales)],['المردودات المسجلة',money(s.returns)],['صافي المبيعات قبل الضريبة',money(s.net)],['نقد الفواتير',money(s.cash)],['بطاقات الفواتير',money(s.card)],['CliQ الفواتير',money(s.cliq)],['ذمم جديدة',money(s.credit)],['تحصيل اقساط',money(s.collected)],['مردودات الفترة (قبل التسوية)',money(s.refundsToReconcile)],['صرف مردودات موثق',money(s.refundPaid)],['تحويلات موثقة',money(s.transferred)],['قيمة الاستبدال العينية المقبوضة',money(s.trade)],['الغاء الاستبدال (قيمة الفاتورة)',money(s.exchangeReversed)],['رد الجهاز العيني للعميل',money(s.exchangeTradeReturned)],['فرق الاستبدال المستحق الرد',money(s.exchangeRefundDue)],['فرق الاستبدال المردود فعليا',money(s.exchangeRefundPaid)],['مصروفات مسجلة ومدفوعة',money(s.expenses)],['مدفوعات الموردين',money(s.supplierPaid)],['صافي رواتب مدفوعة',money(s.payrollPaid)],['مقابل صيانة موثق (دون فصل الضريبة)',money(s.repairBilled)],['قبض صيانة موثق',money(s.repairCollected)]];
  if(has('cost.read'))rows.push(['تكلفة المبيعات المتاحة',money(s.cogs)],['تكلفة المردود الصالح المتاحة',money(s.returnedCost)]);if(has('cost.read')&&has('profit.read'))rows.push(['مجمل الربح من البيع',money(s.gross)]);if(has('cost.read')&&has('purchase.read'))rows.push(['مشتريات مستلمة',money(s.purchase)],['مردودات مشتريات',money(s.purchaseReturns)]);
  for(const [a,b] of rows){const d=el('div','');d.className='finance-kpi';d.append(el('span',a),el('strong',b));$('kpis').append(d);}
  $('coverage').replaceChildren(...coverage.map(t=>el('li',t)));
@@ -69,18 +70,24 @@ async function load(){
  say('جاري قراءة السجلات التشغيلية من الخادم...');
  const x=await readPeriod(t,from,to);if(!valid(t))return;
  supplierReport(x.readProc?x.purchases:null,x.readProc?x.purchaseReturns:null,x.supplierPayments);
- reportContext={b,from,to,data:x.data};show(x.data,x.coverage);showTax(registeredTax(x.sales,x.returns,x.originals));say('تم عرض سجلات الفرع الفعلية.');
+ reportContext={b,from,to,data:x.data};show(x.data,x.coverage);showTax(registeredTax(x.sales,x.returns,x.originals,x.exchange.reversals,x.exchange.issues));say('تم عرض سجلات الفرع الفعلية.');
 }
 async function readPeriod(t,from,to){
  const b=t.b;if(!b||!from||!to||from>to||!has('finance.read')||!has('sales.read'))throw Error('الفترة او الصلاحية غير صالحة.');
  const [sales,returns]=await Promise.all([loadRows(b,'salesReceipts',from,to),loadRows(b,'approvedReturns',from,to)]);
  const [expenses,collections,settlements,payrollPayments,repairCharges,repairPayments]=await Promise.all(['expenseReceipts','installmentPayments','settlementReceipts','payrollCashMovements','repairCharges','repairPaymentReceipts'].map(k=>loadRows(b,k,from,to).catch(e=>{if(e.code==='permission-denied')return null;throw e;})));
  const originals=new Map(sales.map(s=>[s.id,s]));
+ const [low,high]=dayBounds(from,to);
+ const exchange=await exchangeCoverage({low,high,
+  readParents:async h=>{const q=await getDocsFromServer(query(BC(b,'exchangeReversals'),where('at','<',Timestamp.fromMillis(h)),limit(501)));return q.docs.map(d=>({...d.data(),id:d.id}));},
+  readPayout:async(id,method)=>(await getDocFromServer(B(b,'exchangeReversals',id,'payouts',method))).data(),
+  readOriginal:async id=>originals.get(id)??(await getDocFromServer(B(b,'salesReceipts',id))).data()});
+ for(const [id,s] of exchange.originals)originals.set(id,s);
  const missing=[...new Set(returns.map(r=>r.saleId).filter(id=>!originals.has(id)))];
- for(const [id,d] of await mapConcurrent(missing,async id=>(await getDocFromServer(B(b,'salesReceipts',id))).data()))originals.set(id,d);
+ for(const [id,d] of await mapConcurrent(missing,async id=>(await getDocFromServer(B(b,'salesReceipts',id))).data()))originals.set(id,{...d,id});
  const costAllowed=has('cost.read'),readProc=costAllowed&&has('purchase.read'),readRepair=costAllowed&&has('repair.read');
  const [purchases,purchaseReturns,parts,opened,supplierPayments]=await Promise.all([readProc?loadRows(b,'procPostedReceipts',from,to):[],readProc?loadRows(b,'procPostedReturns',from,to):[],readRepair?loadRows(b,'repairPartIssues',from,to):[],owner()?loadRows(b,'openingRecords',from,to):[],readProc?loadRows(b,'supplierPaymentReceipts',from,to).catch(e=>{if(e.code==='permission-denied')return null;throw e;}):null]);
- const refs=costAllowed?[...new Set([...sales.flatMap(s=>s.format==='spark-v3'?[s.a?.costVersion,s.b?.costVersion,s.c?.costVersion]:s.format==='spark-v2'?[s.a?.costVersion,s.b?.costVersion]:[s.costVersion]),...returns.map(r=>r.costVersion),...parts.map(p=>p.costVersion)].filter(x=>typeof x==='string'&&x))]:[];
+ const refs=costAllowed?[...new Set([...sales.flatMap(s=>s.format==='spark-v3'?[s.a?.costVersion,s.b?.costVersion,s.c?.costVersion]:s.format==='spark-v2'?[s.a?.costVersion,s.b?.costVersion]:[s.costVersion]),...returns.map(r=>r.costVersion),...exchange.reversals.map(r=>r.costVersion),...parts.map(p=>p.costVersion)].filter(x=>typeof x==='string'&&x))]:[];
  const costs=await mapConcurrent(refs,async id=>(await getDocFromServer(B(b,'costVersions',id))).data());
  if(!valid(t))throw Error('تغير الفرع او الحساب اثناء القراءة');
  const coverage=['الفترة حسب توقيت عمان. عدد السجلات: فواتير '+sales.length+'، مردودات '+returns.length+'.','يشمل دفعات الفواتير وتحويلات التحصيل الموثقة المتاحة، لا يشمل تسوية البنك او المصروفات غير المثبتة.','المردود غير الصالح لا يرجع تكلفة للمخزون.','القيود لا ترحل تلقائيا؛ المستندات غير المغطاة لا تعتبر صفرا.'];
@@ -92,9 +99,10 @@ async function readPeriod(t,from,to){
  coverage.push(readRepair?'صرف الصيانة: '+parts.length+' حركة تكلفة مواد، منفصل عن المقابل.':'تكاليف قطع الصيانة غير متاحة للحساب.');
  coverage.push(repairCharges===null||repairPayments===null?'مصدر المقابل والقبض للصيانة غير مكتمل؛ لا يعتبر صفرا.':'مقابل صيانة موثق: '+repairCharges.length+'، قبض: '+repairPayments.length+' سند. لم تفصل الضريبة ولا يحتسب في صافي مبيعات الاجهزة.');
  coverage.push(costAllowed?'تكاليف البيع من مراجع التكلفة الثابتة.':'تكاليف وارباح غير متاحة لهذا الحساب.');
- const data=project({sales,returns,expenses,collections,purchases,purchaseReturns,supplierPayments,settlements,payrollPayments,repairCharges,repairPayments,parts,opened,costs,originals,costAllowed});return {data,coverage,sales,returns,originals,purchases,purchaseReturns,supplierPayments,readProc};
+ coverage.push('الغاء استبدال في الفترة: '+exchange.reversals.length+'؛ رد فرق فعلي: '+exchange.payouts.length+' سند (بما فيها استبدالات من فترات سابقة).');
+ const data=project({sales,returns,exchangeReversals:exchange.reversals,exchangeParents:exchange.parents,exchangePayouts:exchange.payouts,exchangeIssues:exchange.issues,expenses,collections,purchases,purchaseReturns,supplierPayments,settlements,payrollPayments,repairCharges,repairPayments,parts,opened,costs,originals,costAllowed});return {data,coverage,sales,returns,exchange,originals,purchases,purchaseReturns,supplierPayments,readProc};
 }
-const taxLabels={sale:'بيع',return:'مردود'};
+const taxLabels={sale:'بيع',return:'مردود',exchange_reversal:'الغاء استبدال'};
 function taxFilter(){if(!taxReport)return;const q=$('taxSearch').value.trim().toLowerCase();table($('taxRows'),['التاريخ','النوع','رقم الفاتورة','معرف المستند','الصنف','الكمية','قبل الضريبة','الضريبة المسجلة','شامل الضريبة'],taxReport.rows.filter(r=>[r.number,r.sku,r.id].join(' ').toLowerCase().includes(q)).map(r=>[r.date,taxLabels[r.kind],r.number,r.id,r.sku,r.qty,money(r.base),money(r.tax),money(r.total)]));}
 function showTax(x){
  taxReport=x;
