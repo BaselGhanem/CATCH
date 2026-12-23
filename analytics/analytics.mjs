@@ -4,8 +4,10 @@ import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase
 import {getAuth,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import * as fs from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import {dateKey,deriveSales,stock,repairs,saleLines,DAY} from './model.mjs?v=basket3';
-import {inventoryIntelligence,customerIntelligence,previousPeriod} from './stock-customer-model.mjs?v=basket3';
-import {renderInventoryDetail,renderCustomerDetail} from './stock-customer-ui.mjs?v=20261223-3';
+import {inventoryIntelligence,customerIntelligence,previousPeriod} from './stock-customer-model.mjs?v=verified2';
+import {technicianIntelligence} from './technician-model.mjs?v=verified2';
+import {renderTechnicianDetail} from './technician-ui.mjs?v=verified2';
+import {renderInventoryDetail,renderCustomerDetail} from './stock-customer-ui.mjs?v=verified2';
 const app=initializeApp({apiKey:'AIzaSyAkLxyX9UOCk7AwwMdGiZ8ITiR_rKrFfmA',authDomain:'catch-262b5.firebaseapp.com',projectId:'catch-262b5',appId:'1:596446097181:web:d54fac69ddafa0d9273bf4'}),auth=getAuth(app),db=fs.getFirestore(app);
 const $=id=>document.getElementById(id),root=['erp','catchmobile'],col=(...p)=>fs.collection(db,...root,...p),ref=(...p)=>fs.doc(db,...root,...p),ar=(a,b)=>locale==='ar'?a:b;
 let locale='ar',theme='light',gen=0,member=null,branches=[],loaded=null,stop=null,report=null;
@@ -27,6 +29,7 @@ async function pages(collection,clauses=[],order=fs.documentId()){
  for(let i=0;i<12;i++){safe();const snap=await fs.getDocsFromServer(fs.query(collection,...clauses,fs.orderBy(order),...(previous?[fs.startAfter(previous)]:[]),fs.limit(150)));rows.push(...snap.docs.map(docrow));if(snap.size<150)return rows;previous=snap.docs.at(-1);}
  throw Error('Limit: 1800 records. Narrow the date range.');
 }
+const technicianAnalyticsAllowed=()=>member?.role==='owner'||(member?.role==='branch_manager'&&grants('repair.read')&&grants('repair.write'));
 const start=x=>new Date(x+'T00:00:00+03:00');
 const range=(from,to)=>[fs.where('at','>=',fs.Timestamp.fromDate(start(from))),fs.where('at','<',fs.Timestamp.fromMillis(+start(to)+DAY))];
 async function optional(b,key,permit,clauses=[],order){if(!permit)return null;try{return await pages(col('branches',b.id,key),clauses,order);}catch(e){b.errors.push(key+': '+(e.code??e.message));return null;}}
@@ -39,8 +42,18 @@ async function creditSchedules(b,sales,label){
  for(let i=0;i<ids.length;i+=20){safe();await Promise.all(ids.slice(i,i+20).map(async id=>{try{const d=await fs.getDocFromServer(ref('branches',b.id,'installmentSchedules',id));if(d.exists())found.set(id,docrow(d));else b.errors.push(label+': missing linked schedule');}catch{b.errors.push(label+': linked schedule unavailable');}}));}
  return found;
 }
+async function customerQuotes(b,sales,label){
+ if(!customerAnalyticsAllowed()||member.role!=='owner')return undefined;
+ if(!sales)return null;
+ const ids=[...new Set(sales.filter(s=>s.pricingQuote===true).map(s=>s.id))];
+ if(ids.length>300){b.errors.push(label+': quote lookup limit');return null;}
+ const found=new Map();
+ for(let i=0;i<ids.length;i+=20){safe();await Promise.all(ids.slice(i,i+20).map(async id=>{try{const d=await fs.getDocFromServer(ref('branches',b.id,'posPriceQuotes',id));if(d.exists())found.set(id,docrow(d));else b.errors.push(label+': missing sales quote');}catch{b.errors.push(label+': quote unavailable');}}));}
+ return found;
+}
 async function readBranch(b,from,to,compare){
  const r={...b,errors:[]}, when=range(from,to);
+ r.technicianEvidence=await optional(r,'repairTechnicianEvidence',technicianAnalyticsAllowed(),[fs.where('deliveredAt','>=',fs.Timestamp.fromDate(start(from))),fs.where('deliveredAt','<',fs.Timestamp.fromMillis(+start(to)+DAY))],'deliveredAt');
  const [sales,returns,exchangeReversals,catalog,inventory,devices,costs,intakes,lifecycles,warranties]=await Promise.all([
  optional(r,'salesReceipts',grants('sales.read'),when,'at'),optional(r,'approvedReturns',grants('sales.read'),when,'at'),optional(r,'exchangeReversals',grants('sales.read'),when,'at'),
  optional(r,'catalog',grants('inventory.read')),optional(r,'inventory',grants('inventory.read')),optional(r,'devices',grants('inventory.read')),
@@ -52,7 +65,8 @@ async function readBranch(b,from,to,compare){
  else for(let i=0;i<missing.length;i+=20)await Promise.all(missing.slice(i,i+20).map(async id=>{try{const d=await fs.getDocFromServer(ref('branches',b.id,'salesReceipts',id));if(d.exists())r.originals.set(id,docrow(d));}catch(e){r.errors.push('Original invoice unavailable');}}));
  if(customerAnalyticsAllowed()){
   r.creditSchedules=await creditSchedules(r,sales,'Current CRM links');
-  if(compare){const prev=previousPeriod({from,to});r.priorSales=await optional(r,'salesReceipts',true,range(prev.from,prev.to),'at');r.priorCreditSchedules=await creditSchedules(r,r.priorSales,'Prior CRM links');}
+  r.customerQuotes=await customerQuotes(r,sales,'Current wholesale links');
+  if(compare){const prev=previousPeriod({from,to});r.priorSales=await optional(r,'salesReceipts',true,range(prev.from,prev.to),'at');r.priorCreditSchedules=await creditSchedules(r,r.priorSales,'Prior CRM links');r.priorCustomerQuotes=await customerQuotes(r,r.priorSales,'Prior wholesale links');}
  }
  return r;
 }
@@ -67,8 +81,10 @@ function render(){
  const inv=grants('inventory.read')?inventoryIntelligence(loaded.data,opts,loaded.asOf):null;
  const customers=customerAnalyticsAllowed()?customerIntelligence(loaded.data,opts,{compare:loaded.compare}):null;
  $('stock-insight-panel').hidden=!inv;$('customer-insight-panel').hidden=!customers;
- if(inv)renderInventoryDetail(inv,{ar,num,absent,opts,locale});
+ if(inv)renderInventoryDetail(inv,{ar,num,absent,opts,locale,costAllowed:grants('cost.read')&&grants('profit.read'),money});
  if(customers)renderCustomerDetail(customers,{ar,num,absent,opts,locale,compare:loaded.compare});
+ const tech=technicianAnalyticsAllowed()?technicianIntelligence(loaded.data,opts):null;
+ $('technician-insight-panel').hidden=!tech;if(tech)renderTechnicianDetail(tech,{ar,num,absent,opts,locale,names:loaded.names});
  card(ar('صافي الفواتير','Net invoiced'),fmt(sv(s.net),money),ar('شامل الضريبة بعد المرتجعات','Tax inclusive, less posted returns'));
  card(ar('الفواتير','Invoices'),fmt(sv(s.invoices)),ar('عدد الفواتير المميزة','Distinct invoices'));
  card(ar('الوحدات الصافية','Net units'),fmt(sv(s.units)),ar('المبيع ناقص المرتجع','Sold less returned'));
@@ -81,8 +97,8 @@ function render(){
  if(r.available)bars($('repair'),Object.entries(r.states).map(([k,v])=>[states[k]?.[locale==='ar'?0:1]??k,v]),num);else $('repair').replaceChildren(el('p',absent()));
  const alerts=[...i.alerts,...r.alerts];for(const b of loaded.data)for(const w of b.warranties??[]){const at=w.issuedAt?.toDate?.();if(at&&Number.isInteger(w.days)){const left=Math.ceil((+at+w.days*DAY-Date.now())/DAY);if(left>=0&&left<=30)alerts.push({branch:b.name,label:w.id,detail:ar('كفالة صيانة تنتهي خلال ','Service warranty expires in ')+left+ar(' يوم',' days')});}}
  $('alerts').replaceChildren(...(alerts.length?alerts.map(x=>el('div',x.branch+' | '+x.label+' | '+x.detail,'alert')):[el('p',ar('لا توجد تنبيهات ضمن المصادر المقروءة','No alerts in available data'))]));
- $('scope').textContent=[loaded.data.map(x=>x.name).join(' / '),loaded.from+' — '+loaded.to,ar('بطاقات المخزون والصيانة الحالية لا تتاثر بفلتر الصنف او الموظف؛ تفاصيل المخزون تتاثر بالصنف والفئة، والعملاء حسب الفرع والفترة فقط','Current stock and repair summary cards ignore product/actor filters; stock detail honors product/category, customer activity uses branch/date only'),ar('الرسم يعرض آخر 31 يوما فيها حركات','Chart shows last 31 transaction days')].join(' • ');
- $('definitions').replaceChildren(el('p',ar('المبيعات من salesReceipts والمرتجعات من approvedReturns والغاء الاستبدال من exchangeReversals بتاريخ التسجيل. تنسب المرتجعات لمنفذ البيع الاصلي. التكلفة من costVersions غير المعدلة. الصيانة حسب repairIntakes و repairLifecycles. لا تستخدم بيانات محلية او سجلات طلبات الاعتماد باعتبارها حركة مالية.','Sales: salesReceipts, approvedReturns, exchangeReversals by posting date; returns attributed to original actor. Immutable costVersions and repairIntakes / repairLifecycles. Approval requests are not posted transactions.')),el('p',ar('صافي الربح الرسمي وانتاجية الفني ودوران المخزون بالقيمة ليست متاحة هنا. دوران الكمية وعمر المخزون يحسبان فقط عند وجود رصيد او تاريخ موثق، واحتفاظ العملاء يقتصر على فواتير الاجل المرتبطة بـ CRM. تنبيه الصيانة بعد 7 ايام معيار متابعة وليس موعد وعد العميل.','Certified net profit, technician productivity and cost-based inventory turnover are not available here. Quantity turnover and inventory age require verified balances and dates; retention is limited to CRM-linked credit sales. Seven days is a review threshold, not a delivery promise.')),el('p',ar('المصادر غير المتاحة: ','Unavailable sources: ')+(loaded.data.flatMap(x=>x.errors.map(e=>x.name+' '+e)).join(' | ')||'—')));
+ $('scope').textContent=[loaded.data.map(x=>x.name).join(' / '),loaded.from+' — '+loaded.to,ar('بطاقات المخزون والصيانة الحالية لا تتاثر بفلتر الصنف او الموظف؛ تفاصيل المخزون تتاثر بالصنف والفئة، والعملاء والفنيون حسب الفرع والفترة فقط','Current stock and repair summary cards ignore product/actor filters; stock detail honors product/category, customer and technician detail use branch/date only'),ar('الرسم يعرض آخر 31 يوما فيها حركات','Chart shows last 31 transaction days')].join(' • ');
+ $('definitions').replaceChildren(el('p',ar('المبيعات من salesReceipts والمرتجعات من approvedReturns والغاء الاستبدال من exchangeReversals بتاريخ التسجيل. تنسب المرتجعات لمنفذ البيع الاصلي. التكلفة من costVersions غير المعدلة. الصيانة حسب repairIntakes و repairLifecycles. لا تستخدم بيانات محلية او سجلات طلبات الاعتماد باعتبارها حركة مالية.','Sales: salesReceipts, approvedReturns, exchangeReversals by posting date; returns attributed to original actor. Immutable costVersions and repairIntakes / repairLifecycles. Approval requests are not posted transactions.')),el('p',ar('صافي الربح الرسمي غير متاح. تعرض التسليمات المثبتة للفنيين ودوران المخزون بالقيمة عند توفر الدليل فقط. دوران الكمية وعمر المخزون يحسبان فقط عند وجود رصيد او تاريخ موثق، واحتفاظ العملاء يقتصر على الفواتير المرتبطة بهوية موثقة. تنبيه الصيانة بعد 7 ايام معيار متابعة وليس موعد وعد العميل.','Certified net profit is not available here. Verified technician deliveries and narrowly supported cost-valued inventory turnover are shown separately. Quantity turnover and inventory age require verified balances and dates; retention is limited to verified customer-linked invoices. Seven days is a review threshold, not a delivery promise.')),el('p',ar('المصادر غير المتاحة: ','Unavailable sources: ')+(loaded.data.flatMap(x=>x.errors.map(e=>x.name+' '+e)).join(' | ')||'—')));
 
  const brief=[];
  if(s.valid){
@@ -111,5 +127,5 @@ $('filters').onsubmit=async e=>{e.preventDefault();const g=++gen,from=$('from').
   if(g!==gen)return;loaded={data,from,to,names,compare,asOf:dateKey(new Date())};controls();$('report').hidden=false;render();status(ar('تم تحديث البيانات من الخادم','Data refreshed from server'));
  }catch(e){if(g===gen)status(ar('تعذر تحميل البيانات. تحقق من الاتصال والصلاحيات.','Unable to load data. Check connection and permissions.'));}finally{button.disabled=false;}
 };
-function clear(){gen++;member=null;loaded=null;report=null;branches=[];$('workspace').hidden=true;$('report').hidden=true;for(const id of ['kpis','chart','products','repair','alerts','definitions','decision-brief','inventory-intelligence','customer-intelligence'])$(id).replaceChildren();$('stock-insight-panel').hidden=true;$('customer-insight-panel').hidden=true;$('customer-comparison').hidden=true;for(const id of ['export-stock-detail','export-customer-detail']){$(id).disabled=true;$(id).onclick=null;}stop?.();stop=null;}
+function clear(){gen++;member=null;loaded=null;report=null;branches=[];$('workspace').hidden=true;$('report').hidden=true;for(const id of ['kpis','chart','products','repair','alerts','definitions','decision-brief','inventory-intelligence','customer-intelligence','technician-intelligence'])$(id).replaceChildren();$('stock-insight-panel').hidden=true;$('customer-insight-panel').hidden=true;$('technician-insight-panel').hidden=true;$('customer-comparison').hidden=true;for(const id of ['export-stock-detail','export-customer-detail','export-technician-detail']){$(id).disabled=true;$(id).onclick=null;}stop?.();stop=null;}
 onAuthStateChanged(auth,async user=>{clear();const g=gen;if(!user){status(ar('يرجى تسجيل الدخول من مساحة CATCH','Sign in from CATCH workspace'));return;}try{const path=fs.doc(db,'members',user.uid),m=(await fs.getDocFromServer(path)).data();if(g!==gen)return;member=m;if(!m?.active||!grants('branch.read')||!any(['sales.read','inventory.read','repair.read']))throw Error('Denied');const rows=SINGLE_BRANCH_MODE?[docrow(await fs.getDocFromServer(ref('branches',STORE_BRANCH_ID)))]:m.role==='owner'?await pages(col('branches')):await Promise.all((m.branchIds??[]).filter(branchOK).map(async id=>docrow(await fs.getDocFromServer(ref('branches',id)))));if(g!==gen)return;branches=visibleStoreRows(rows.filter(b=>b.active&&branchOK(b.id))).map(b=>({id:b.id,name:b.name??b.id}));if(!branches.length)throw Error('No branch');setOptions('branch',branches.map(b=>[b.id,b.name]),branches[0].id);if(SINGLE_BRANCH_MODE)bindStoreField($('branch'));const now=dateKey(new Date());$('from').value=now.slice(0,7)+'-01';$('to').value=now;$('customer-comparison').hidden=!customerAnalyticsAllowed();$('compare-customers').checked=false;$('workspace').hidden=false;status(SINGLE_BRANCH_MODE?ar('حدد الفترة ثم حمل التقرير','Choose a period, then load data'):ar('حدد الفرع والفترة ثم حمل التقرير','Choose a branch and period, then load data'));stop=fs.onSnapshot(path,{includeMetadataChanges:true},snap=>{if(snap.metadata.fromCache)return;const v=snap.data();if(!v?.active||JSON.stringify([v.role,v.branchIds,v.permissions])!==JSON.stringify([m.role,m.branchIds,m.permissions])){clear();status(ar('تغيرت صلاحياتك، اعد فتح القسم','Access changed; reopen this module'));}},()=>{clear();status(absent());});}catch(e){if(g===gen){clear();status(ar('لا توجد صلاحية او فرع فعال لهذا التقرير','No permission or active branch for this report'));}}});

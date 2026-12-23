@@ -83,6 +83,22 @@ function verifiedQuantityTurnover(i,p,flow,valid,opts,today){
  if(average<=0)return null;
  return {opening,closing:i.qty,average,net,turns:net/average};
 }
+// Cost-valued boundary ratio, restricted to original nonserialized stock with one immutable
+// positive acquisition cost and exclusively matched sales/sellable returns. No damaged,
+// exchanges, landed-cost or mixed acquisition inventory is treated as exact.
+function costTurnover(b,i,t,opts){
+ if(!t||!b.costs||!Array.isArray(b.sales)||!Array.isArray(b.returns)||!Array.isArray(b.exchangeReversals))return null;
+ const c=b.costs.get(i.costVersion);
+ if(!c||c.productId!==i.productId||c.serial!=null||!int(c.costFils)||c.costFils===0||c.capitalizedExpense===true)return null;
+ if(!dateKey(c.openedAt??c.at)||dateKey(c.openedAt??c.at)>opts.from)return null;
+ for(const s of b.sales){for(const l of saleLines(s)??[]){if(l.sku===i.productId&&(s.format==='spark-exchange-v1'||l.costVersion!==i.costVersion||l.serial!=null))return null;}}
+ for(const r of b.returns){if(r.sku!==i.productId)continue;const l=saleLines(b.originals?.get(r.saleId)??{})?.find(x=>x.sku===i.productId);
+  if(r.condition!=='sellable'||!l||l.costVersion!==i.costVersion||r.costVersion!==i.costVersion||l.serial!=null)return null;}
+ if(b.exchangeReversals.some(r=>saleLines(b.originals?.get(r.id)??{})?.some(l=>l.sku===i.productId)))return null;
+ const opening=t.opening*c.costFils,closing=t.closing*c.costFils,netCost=t.net*c.costFils;
+ if(![opening,closing,netCost,opening+closing].every(int)||opening+closing===0)return null;
+ return {opening,closing,average:(opening+closing)/2,netCost,turns:2*netCost/(opening+closing)};
+}
 export function inventoryIntelligence(branches,opts,today=dateKey(new Date())){
  const days=Math.round((day(opts.to)-day(opts.from))/DAY)+1, rows=[], age=bins();
  let available=true, units=0, knownTurnover=0, unavailableRows=0;
@@ -102,7 +118,7 @@ export function inventoryIntelligence(branches,opts,today=dateKey(new Date())){
    if(turnover)knownTurnover++;
    units+=i.qty;for(const key of ['young','medium','old','unknown','dated'])age[key]+=a[key];
    if(a.maxAge!=null)age.maxAge=age.maxAge==null?a.maxAge:Math.max(age.maxAge,a.maxAge);
-   rows.push({branch:b.name,branchId:b.id,sku,name:p.name||sku,qty:i.qty,net,daily,cover,turnover,age:a,lastMovement:dateKey(i.updatedAt)});
+   rows.push({branch:b.name,branchId:b.id,sku,name:p.name||sku,qty:i.qty,net,daily,cover,turnover,age:a,lastMovement:dateKey(i.updatedAt),...(b.costs?{costTurnover:costTurnover(b,i,turnover,opts)}:{})});
   }
  }
  return {available,units:available?units:null,age:available?age:null,rows,knownTurnover,unavailableRows,today,days};
@@ -111,7 +127,13 @@ function linkedSchedule(s,p){
  const principal=s.total-['cash','card','cliq'].reduce((sum,k)=>sum+(int(s.paid?.[k])?s.paid[k]:NaN),0);
  return good(s.creditId)&&p&&p.id===s.creditId&&good(p.customerId)&&p.receiptId===s.id&&p.state==='open'&&p.actor===s.actor&&Number.isFinite(epoch(s.at))&&epoch(p.at)===epoch(s.at)&&int(principal)&&principal>0&&p.principal===principal;
 }
-function customersFor(b,sales,schedules,opts){
+function linkedWholesale(s,q){
+ const lines=saleLines(s);
+ if(!q||q.id!==s.id||q.kind!=='wholesale'||q.status!=='approved'||q.actor!==s.actor||!good(q.customerId)||!good(q.decidedBy)||q.decidedBy===q.actor||!Number.isFinite(epoch(q.decidedAt))||epoch(q.decidedAt)>epoch(s.at)||!lines)return false;
+ const terms=[q.a,q.b,q.c].filter(Boolean);
+ return terms.length===lines.length&&lines.every(l=>terms.some(t=>t.sku===l.sku&&t.qty===l.qty&&t.serial===l.serial&&t.unitPrice===l.unitPrice));
+}
+function customersFor(b,sales,schedules,quotes,opts){
  const counts=new Map(),seen=new Set();let verifiedInvoices=0,allInvoices=0,creditInvoices=0,complete=Array.isArray(sales);
  for(const s of sales??[]){
   const k=dateKey(s.at);
@@ -119,7 +141,16 @@ function customersFor(b,sales,schedules,opts){
   seen.add(s.id);allInvoices++;
   // Ordinary cash and exchange invoices do not record immutable CRM identity. Never infer
   // a customer from the employee, payment card, product, phone, or similar-looking IDs.
-  if(s.format!=='spark-credit-v1')continue;
+  if(s.format!=='spark-credit-v1'){
+   if(quotes!==undefined&&s.pricingQuote===true){
+    const q=quotes?.get(s.id);
+    if(!q){complete=false;continue;}
+    if(q.kind==='discount')continue;
+    if(!linkedWholesale(s,q)){complete=false;continue;}
+    verifiedInvoices++;const customer=JSON.stringify([b.id,q.customerId]);counts.set(customer,(counts.get(customer)??0)+1);
+   }
+   continue;
+  }
   creditInvoices++;
   const p=schedules?.get(s.creditId);
   if(!linkedSchedule(s,p)){complete=false;continue;}
@@ -141,7 +172,7 @@ function aggregateCustomer(rows,previous){
   unique,repeat,repeatRate:unique>0?repeat/unique:null,priorCustomers,retained,retentionRate:priorCustomers>0&&retained!=null?retained/priorCustomers:null};
 }
 export function customerIntelligence(branches,opts,{compare=false,previous=previousPeriod(opts)}={}){
- const rows=branches.map(b=>({branch:b.name,id:b.id,current:customersFor(b,b.sales,b.creditSchedules,opts),prior:compare?customersFor(b,b.priorSales,b.priorCreditSchedules,previous):null}));
+ const rows=branches.map(b=>({branch:b.name,id:b.id,current:customersFor(b,b.sales,b.creditSchedules,b.customerQuotes,opts),prior:compare?customersFor(b,b.priorSales,b.priorCreditSchedules,b.priorCustomerQuotes,previous):null}));
  const summarize=x=>aggregateCustomer(x,compare);
- return {...summarize(rows),rows:rows.map(x=>({branch:x.branch,...summarize([x])})),previous:compare?previous:null};
+ return {...summarize(rows),rows:rows.map(x=>({branch:x.branch,...summarize([x])})),previous:compare?previous:null,includesWholesale:branches.every(b=>b.customerQuotes!==undefined)};
 }
