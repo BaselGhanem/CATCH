@@ -1,0 +1,28 @@
+name: Analytics validation
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'analytics/**'
+      - '.github/workflows/analytics-validation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  analytics:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run model and browser checks
+        run: |
+          npm install --prefix "$RUNNER_TEMP/catch-analytics" --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.66.1
+          export NODE_PATH="$RUNNER_TEMP/catch-analytics/node_modules"
+          export CHROMIUM_PATH="$(command -v google-chrome || command -v chromium)"
+          test -x "$CHROMIUM_PATH"
+          node --test analytics/*.test.mjs analytics/profitability-browser.mjs
