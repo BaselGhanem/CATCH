@@ -46,7 +46,7 @@
     observe=new ResizeObserver(fit);observe.observe(d.body);fit();
    }catch{}
   };
-  const url=new URL(path,root);const query=new URLSearchParams(location.search);if(path==='pos/returns.html'){for(const k of ['branch','receipt'])if(query.has(k))url.searchParams.set(k,query.get(k));}frame.src=url.href;target.replaceChildren(loader,frame);
+  const url=new URL(path,root);url.searchParams.set("v","single-store-ui1");const query=new URLSearchParams(location.search);if(path==='pos/returns.html'){for(const k of ['branch','receipt'])if(query.has(k))url.searchParams.set(k,query.get(k));}frame.src=url.href;target.replaceChildren(loader,frame);
  }
  function catalog(profile){
   if(profile.role==='owner')return modules;
