@@ -1,0 +1,35 @@
+// Dormant by owner instruction: detailed reconciliation is outside delivery. Restore only with explicit approval.
+    // Local rule group: tenderReconciliations
+    match /erp/catchmobile/branches {
+      function reconAccess(b,write,review) {
+        let m = me();
+        let branch = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)).data;
+        return signed() && sparkRealBranch(b) && m.active == true && branch.active == true
+          && (m.role == 'owner' || (b in m.branchIds
+            && m.permissions.hasAll(['branch.read','finance.read','sales.read','purchase.read','cost.read'])
+            && (!write || 'finance.write' in m.permissions) && (!review || m.role == 'accountant')));
+      }
+      function reconSigned(n) { return n is int && n >= -1000000000 && n <= 1000000000; }
+      function reconDay(s) { return s is string && s.matches('^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'); }
+      function reconShape(id,d) {
+        return d.keys().hasOnly(['reference','channel','from','to','count','fingerprint','open','close','inflow','outflow','expected','variance','note','actor','at','status','decidedBy','decidedAt','decisionReason'])
+          && refId(d.reference) && d.reference.size() <= 80 && id == 'recon-' + d.reference
+          && d.channel in ['cash','card','cliq','bank'] && reconDay(d.from) && reconDay(d.to) && d.from <= d.to
+          && d.count is int && d.count >= 0 && d.count <= 10000
+          && d.fingerprint is string && d.fingerprint.matches('^[0-9a-f]{64}$')
+          && reconSigned(d.open) && reconSigned(d.close) && sparkMoney(d.inflow) && sparkMoney(d.outflow)
+          && reconSigned(d.expected) && reconSigned(d.variance)
+          && d.expected == d.open + d.inflow - d.outflow && d.variance == d.close - d.expected
+          && note(d.note) && d.actor == request.auth.uid && d.at == request.time
+          && d.status == 'pending' && d.decidedBy == null && d.decidedAt == null && d.decisionReason == null;
+      }
+      match /{branchId}/tenderReconciliations/{id} {
+        allow get,list: if reconAccess(branchId,false,false);
+        allow create: if reconAccess(branchId,true,false) && refId(id) && reconShape(id,request.resource.data);
+        allow update: if reconAccess(branchId,false,true) && resource.data.actor != request.auth.uid
+          && decided(resource.data,request.resource.data,['approved','rejected']);
+        allow update: if reconAccess(branchId,true,false) && resource.data.actor == request.auth.uid
+          && decided(resource.data,request.resource.data,['cancelled']);
+        allow delete: if false;
+      }
+    }

@@ -42,7 +42,7 @@ service cloud.firestore {
         (k in ['repair_assignment','repair_quote_review','repair_parts_issue','repair_quality_review','repair_delivery','warranty_claim_review'] && cap('repair.write')) ||
         (k in ['inventory_count','stock_adjustment','inventory_writeoff','tradein_assessment'] && cap('inventory.write')) ||
         (k in ['purchase_order','purchase_receive','purchase_return','supplier_quote'] && cap('purchase.read') && cap('inventory.write') && cap('cost.read')) ||
-        (k in ['customer_credit','customer_loyalty_adjust'] && cap('customer.write') && cap('finance.read')) ||
+        (k == 'customer_credit' && cap('customer.write') && cap('finance.read')) ||
         (k in ['cash_open','cash_close','expense_request'] && cap('finance.read'))
       ));
     }
@@ -371,6 +371,38 @@ service cloud.firestore {
       }
     }
     // Local rule group: members
+    // Owner-managed Google invitation, one-time exact verified identity claim.
+    function staffGoogle(email) {
+      return signed() && request.auth.token.email_verified == true
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.auth.token.email == email;
+    }
+    function staffInvitePath(email) { return /databases/$(database)/documents/staffInvites/$(email); }
+    match /staffInvites/{email} {
+      function validInvite(d) {
+        return d.keys().hasOnly(['profile','by','at','state','uid','claimedAt'])
+          && email.size() <= 254 && email.matches('^[^@ /]+@[^@ /]+[.][^@ /]+$')
+          && d.profile is map && d.profile.googleEmail == email
+          && d.profile.role != 'owner' && d.profile.active == true
+          && d.profile.branchIds == ['main'] && d.profile.permissions is list
+          && d.by == request.auth.uid && d.at == request.time
+          && d.state == 'pending' && d.uid == null && d.claimedAt == null;
+      }
+      allow get: if owner() || staffGoogle(email);
+      allow list: if owner();
+      allow create: if owner() && validInvite(request.resource.data);
+      allow update: if (owner() && resource.data.state in ['pending','revoked']
+          && (validInvite(request.resource.data) || (resource.data.state == 'pending'
+            && request.resource.data.state == 'revoked'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state']))))
+        || (staffGoogle(email) && resource.data.state == 'pending'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state','uid','claimedAt'])
+          && request.resource.data.state == 'claimed' && request.resource.data.uid == request.auth.uid
+          && request.resource.data.claimedAt == request.time
+          && !exists(/databases/$(database)/documents/members/$(request.auth.uid))
+          && getAfter(/databases/$(database)/documents/members/$(request.auth.uid)).data.diff(resource.data.profile).affectedKeys().hasOnly(['lastAudit']));
+      allow delete: if false;
+    }
     match /members {
       function roles(role, grants) {
         return
@@ -385,7 +417,9 @@ service cloud.firestore {
         ;
       }
       function memberShape(d) {
-        return d.keys().hasOnly(['name','role','active','branchIds','permissions','lastAudit'])
+        return d.keys().hasOnly(['name','role','active','branchIds','permissions','lastAudit','googleEmail','archived'])
+          && (d.get('googleEmail','') is string && d.get('googleEmail','').size() <= 254)
+          && d.get('archived',false) is bool && (!d.get('archived',false) || d.active == false)
           && d.name is string && d.name.size() > 0 && d.name.size() <= 100
           && d.active is bool && d.branchIds is list && d.branchIds.size() > 0 && d.branchIds.size() <= 20
           && d.branchIds.toSet().size() == d.branchIds.size()
@@ -400,9 +434,14 @@ service cloud.firestore {
       match /{uid} {
         allow get: if signed() && (request.auth.uid == uid || owner() || (manager() && (!exists(/databases/$(database)/documents/members/$(uid)) || (resource.data.branchIds is list && resource.data.branchIds.hasOnly(me().branchIds)))));
         allow list: if owner();
-        allow create: if active() && uid != request.auth.uid && memberShape(request.resource.data)
-          && (owner() || managed(request.resource.data))
-          && paired('member',uid,null,request.resource.data);
+        allow create: if memberShape(request.resource.data) && paired('member',uid,null,request.resource.data)
+          && ((active() && uid != request.auth.uid && (owner() || managed(request.resource.data)))
+            || (uid == request.auth.uid && staffGoogle(request.resource.data.googleEmail)
+              && get(staffInvitePath(request.resource.data.googleEmail)).data.state == 'pending'
+              && request.resource.data.diff(get(staffInvitePath(request.resource.data.googleEmail)).data.profile).affectedKeys().hasOnly(['lastAudit'])
+              && getAfter(staffInvitePath(request.resource.data.googleEmail)).data.state == 'claimed'
+              && getAfter(staffInvitePath(request.resource.data.googleEmail)).data.uid == uid
+              && getAfter(staffInvitePath(request.resource.data.googleEmail)).data.claimedAt == request.time));
         allow update: if active() && uid != request.auth.uid && resource.data.role != 'owner'
           && memberShape(request.resource.data)
           && (owner() || (managed(resource.data) && managed(request.resource.data)))
@@ -445,11 +484,14 @@ service cloud.firestore {
       }
       match /{id} {
         allow read: if owner();
-        allow create: if active()
+        allow create: if signed()
           && request.resource.data.keys().hasOnly(['actor','kind','target','before','after','at'])
           && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time
           && request.resource.data.target is string
-          && ((request.resource.data.kind == 'member' && (owner() || manager())
+          && ((request.resource.data.kind == 'member' && (owner() || manager()
+                || (request.resource.data.target == request.auth.uid
+                  && staffGoogle(request.auth.token.email)
+                  && !exists(/databases/$(database)/documents/members/$(request.auth.uid))))
              && auditedTarget(request.resource.data,id,/databases/$(database)/documents/members/$(request.resource.data.target)))
             || (request.resource.data.kind == 'branch' && owner()
              && auditedTarget(request.resource.data,id,/databases/$(database)/documents/erp/catchmobile/branches/$(request.resource.data.target))));
@@ -656,10 +698,9 @@ service cloud.firestore {
           'repair_assignment','repair_quote_review','repair_parts_issue','repair_quality_review','repair_delivery','warranty_claim_review',
           'inventory_count','stock_adjustment','inventory_writeoff','tradein_assessment',
           'purchase_order','purchase_receive','purchase_return','supplier_quote','supplier_payment',
-          'customer_credit','customer_loyalty_adjust',
-          'cash_open','cash_close','cash_transfer','expense_request','payment_voucher','account_reconcile',
-          'journal_adjustment','period_close','payroll_run','commission_run',
-          'payment_match_review','fiscal_submit_review','backup_restore_review','release_acceptance'
+          'customer_credit',
+          'cash_open','cash_close','cash_transfer','expense_request','payment_voucher',
+          'payroll_run','commission_run','backup_restore_review','release_acceptance'
         ];
       }
       function flowOpenCap(k) {
@@ -670,9 +711,8 @@ service cloud.firestore {
           (k in ['repair_assignment','repair_quote_review','repair_parts_issue','repair_quality_review','repair_delivery','warranty_claim_review'] && cap('repair.write')) ||
           (k in ['inventory_count','stock_adjustment','inventory_writeoff','tradein_assessment'] && cap('inventory.write')) ||
           (k in ['purchase_order','purchase_receive','purchase_return','supplier_quote'] && cap('purchase.write')) ||
-          (k in ['supplier_payment','cash_open','cash_close','cash_transfer','expense_request','payment_voucher','account_reconcile',
-                 'journal_adjustment','period_close','payment_match_review','fiscal_submit_review'] && cap('finance.write')) ||
-          (k in ['customer_credit','customer_loyalty_adjust'] && cap('customer.write')) ||
+          (k in ['supplier_payment','cash_open','cash_close','cash_transfer','expense_request','payment_voucher'] && cap('finance.write')) ||
+          (k == 'customer_credit' && cap('customer.write')) ||
           (k == 'release_acceptance' && cap('audit.read'));
       }
       function flowVisibility(k) {
@@ -3191,38 +3231,19 @@ service cloud.firestore {
         allow update,delete: if false;
       }
     }
-    // Local rule group: tenderReconciliations
+    // Detailed bank reconciliation removed from current scope, prior records stay read-only.
+    // Prior write/review code: firestore.deferred-bank-reconciliation.rules.txt.
     match /erp/catchmobile/branches {
-      function reconAccess(b,write,review) {
+      function reconRead(b) {
         let m = me();
         let branch = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)).data;
         return signed() && sparkRealBranch(b) && m.active == true && branch.active == true
           && (m.role == 'owner' || (b in m.branchIds
-            && m.permissions.hasAll(['branch.read','finance.read','sales.read','purchase.read','cost.read'])
-            && (!write || 'finance.write' in m.permissions) && (!review || m.role == 'accountant')));
-      }
-      function reconSigned(n) { return n is int && n >= -1000000000 && n <= 1000000000; }
-      function reconDay(s) { return s is string && s.matches('^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'); }
-      function reconShape(id,d) {
-        return d.keys().hasOnly(['reference','channel','from','to','count','fingerprint','open','close','inflow','outflow','expected','variance','note','actor','at','status','decidedBy','decidedAt','decisionReason'])
-          && refId(d.reference) && d.reference.size() <= 80 && id == 'recon-' + d.reference
-          && d.channel in ['cash','card','cliq','bank'] && reconDay(d.from) && reconDay(d.to) && d.from <= d.to
-          && d.count is int && d.count >= 0 && d.count <= 10000
-          && d.fingerprint is string && d.fingerprint.matches('^[0-9a-f]{64}$')
-          && reconSigned(d.open) && reconSigned(d.close) && sparkMoney(d.inflow) && sparkMoney(d.outflow)
-          && reconSigned(d.expected) && reconSigned(d.variance)
-          && d.expected == d.open + d.inflow - d.outflow && d.variance == d.close - d.expected
-          && note(d.note) && d.actor == request.auth.uid && d.at == request.time
-          && d.status == 'pending' && d.decidedBy == null && d.decidedAt == null && d.decisionReason == null;
+            && m.permissions.hasAll(['branch.read','finance.read','sales.read','purchase.read','cost.read'])));
       }
       match /{branchId}/tenderReconciliations/{id} {
-        allow get,list: if reconAccess(branchId,false,false);
-        allow create: if reconAccess(branchId,true,false) && refId(id) && reconShape(id,request.resource.data);
-        allow update: if reconAccess(branchId,false,true) && resource.data.actor != request.auth.uid
-          && decided(resource.data,request.resource.data,['approved','rejected']);
-        allow update: if reconAccess(branchId,true,false) && resource.data.actor == request.auth.uid
-          && decided(resource.data,request.resource.data,['cancelled']);
-        allow delete: if false;
+        allow get,list: if reconRead(branchId);
+        allow create,update,delete: if false;
       }
     }
     // Customer-safe document projections and explicit appointment confirmation.

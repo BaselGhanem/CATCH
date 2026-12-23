@@ -2,7 +2,7 @@ import './quick-fab.mjs?v=delivery2';
 import {isCutoverMarker,matchesArchivedSource} from './foundation/store-cutover.mjs?v=1';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
-import {getFirestore,doc,getDocFromServer,runTransaction,onSnapshot} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
+import {getFirestore,doc,getDocFromServer,runTransaction,onSnapshot,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 const config={apiKey:'AIzaSyAkLxyX9UOCk7AwwMdGiZ8ITiR_rKrFfmA',authDomain:'catch-262b5.firebaseapp.com',projectId:'catch-262b5',storageBucket:'catch-262b5.firebasestorage.app',messagingSenderId:'596446097181',appId:'1:596446097181:web:d54fac69ddafa0d9273bf4'};
 const app=initializeApp(config),auth=getAuth(app),firestore=getFirestore(app),ref=doc(firestore,'demoWorkspaces','catchmobile');
 const provider=new GoogleAuthProvider();provider.setCustomParameters({prompt:'select_account'});
@@ -29,12 +29,26 @@ async function connect(user){
  const same=()=>tag===generation&&auth.currentUser?.uid===user.uid;
  const path=doc(firestore,'members',user.uid);
  try{
-  const member=await getDocFromServer(path);if(!same())return;
-  const profile=member.data();
-  if(profile?.active!==true){denied('هالحساب غير مصرح له بالدخول.');return;}
+  let membership=await getDocFromServer(path);if(!same())return;
+  if(!membership.exists()&&user.email&&user.emailVerified){
+   const email=user.email.toLowerCase(),invite=doc(firestore,'staffInvites',email),auditId=crypto.randomUUID();
+   await runTransaction(firestore,async tx=>{
+    if(!same())throw Error('انتهت الجلسة.');
+    const [existing,request]=await Promise.all([tx.get(path),tx.get(invite)]);
+    if(existing.exists())return;
+    const invitation=request.data();if(invitation?.state!=='pending')return;
+    if(invitation.profile.googleEmail!==email||invitation.profile.active!==true||invitation.profile.role==='owner')throw Error('الدعوة غير صالحة.');
+    const profile={...invitation.profile,lastAudit:auditId};
+    tx.set(path,profile);tx.update(invite,{state:'claimed',uid:user.uid,claimedAt:serverTimestamp()});
+    tx.set(doc(firestore,'erp','catchmobile','audit',auditId),{actor:user.uid,kind:'member',target:user.uid,before:null,after:profile,at:serverTimestamp()});
+   });
+   if(!same())return;membership=await getDocFromServer(path);
+  }
+  const profile=membership.data();
+  if(profile?.active!==true){denied(membership.exists()?'صلاحية هالحساب موقوفة.':'هالحساب غير معتمد. اطلب من المدير اضافته من ادارة المستخدمين.');return;}
   if(profile.role!=='owner'){
    if(!Array.isArray(profile.permissions)||!profile.permissions.includes('branch.read')){
-    denied('الحساب ما عنده صلاحية دخول للفروع.');return;
+    denied('الحساب ما عنده صلاحية دخول للمحل.');return;
    }
    if(!same())return;
    waiting=false;syncButton();showStaff(profile);window.CatchQuickFab.connect(user.uid,profile);
