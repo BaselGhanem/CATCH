@@ -5,7 +5,7 @@ export const localDay = d => {const x=Object.fromEntries(dayFormatter.formatToPa
 export const dayOf = x => localDay(x.toDate?.()??new Date(x));
 export const accounts = {
  bank:'بنك (حركات موثقة)',cash:'نقد',card:'بطاقات قيد التسوية',cliq:'CliQ قيد التسوية',receivable:'ذمم عملاء',inventory:'المخزون',tax:'ضريبة مبيعات',revenue:'مبيعات',returns:'مردودات المبيعات',
- cogs:'تكلفة المبيعات',refund:'مردودات مستحقة التسوية',supplier:'مشتريات مستحقة المطابقة',wip:'قطع صيانة قيد التسوية',opening:'ارصدة افتتاحية قيد المطابقة',expense:'مصاريف تشغيلية'
+ cogs:'تكلفة المبيعات',refund:'مردودات مستحقة التسوية',supplier:'مشتريات مستحقة المطابقة',wip:'قطع صيانة قيد التسوية',opening:'ارصدة افتتاحية قيد المطابقة',expense:'مصاريف تشغيلية',payroll:'صافي رواتب مدفوعة (موثقة)'
 };
 export const methods=['cash','card','cliq'];
 const supported=new Set(['spark-v1','spark-v2','spark-credit-v1','spark-exchange-v1']);
@@ -16,8 +16,8 @@ function purchaseCost(line,costs){
  if(!c||!money(c.costFils)||c.productId!==line.sku||(line.serial&&c.serial!==line.serial))return null;
  const total=c.costFils*line.qty;return money(total)?total:null;
 }
-export function project({sales=[],returns=[],purchases=[],purchaseReturns=[],parts=[],opened=[],expenses=null,collections=null,supplierPayments=null,settlements=null,costs=new Map(),originals=new Map(),costAllowed=false}){
- const summary={sales:0,returns:0,tax:0,returnTax:0,net:0,cash:0,card:0,cliq:0,credit:0,trade:0,cogs:0,returnedCost:0,purchase:0,purchaseReturns:0,repairParts:0,opening:0,invoiceCount:0,refundsToReconcile:0,expenses:expenses===null?null:0,collected:collections===null?null:0,supplierPaid:supplierPayments===null?null:0,refundPaid:settlements===null?null:0,transferred:settlements===null?null:0};
+export function project({sales=[],returns=[],purchases=[],purchaseReturns=[],parts=[],opened=[],expenses=null,collections=null,supplierPayments=null,settlements=null,payrollPayments=null,costs=new Map(),originals=new Map(),costAllowed=false}){
+ const summary={sales:0,returns:0,tax:0,returnTax:0,net:0,cash:0,card:0,cliq:0,credit:0,trade:0,cogs:0,returnedCost:0,purchase:0,purchaseReturns:0,repairParts:0,opening:0,invoiceCount:0,refundsToReconcile:0,expenses:expenses===null?null:0,collected:collections===null?null:0,supplierPaid:supplierPayments===null?null:0,refundPaid:settlements===null?null:0,transferred:settlements===null?null:0,payrollPaid:payrollPayments===null?null:0};
  const entries=[],issues=[];let missingCosts=0,missingReturnTax=0,invalidSales=0,invalidReturns=0;
  const add=(source,date,desc,debits,credits)=>{
   const convert=(type,items)=>Object.entries(items).filter(([k,n])=>n>0).map(([account,n])=>({account,[type]:n}));
@@ -80,6 +80,13 @@ export function project({sales=[],returns=[],purchases=[],purchaseReturns=[],par
    if(!money(e.amount)||e.amount<1||!methods.includes(e.method)||!ident(e.reference)||!ident(e.category)||!ident(e.approvedBy)||e.approvedBy===e.actor){summary.expenses=null;bad(e.id,'مصروف غير مكتمل');continue;}
    if(summary.expenses!==null)summary.expenses+=e.amount;
    add('EXPENSE/'+e.id,dayOf(e.at),'مصروف '+e.reference+' / '+e.category,{expense:e.amount},{[e.method]:e.amount});
+  }
+ }
+ if(payrollPayments!==null){
+  for(const p of payrollPayments){
+   if(!money(p.amount)||p.amount<1||![...methods,'bank'].includes(p.method)||!ident(p.actor)||!ident(p.approvedBy)){summary.payrollPaid=null;bad(p.id,'سند راتب غير مكتمل');continue;}
+   if(summary.payrollPaid!==null)summary.payrollPaid+=p.amount;
+   add('PAYROLL/'+p.id,dayOf(p.at),'صافي رواتب مدفوعة - حركة موثقة',{payroll:p.amount},{[p.method]:p.amount});
   }
  }
  summary.net=missingReturnTax||invalidSales||invalidReturns?null:summary.sales-summary.tax-summary.returns+summary.returnTax;

@@ -29,7 +29,7 @@ service cloud.firestore {
           (role == 'sales_rep' && grants.hasOnly(['branch.read', 'sales.read', 'sales.write', 'inventory.read', 'customer.read', 'customer.write'])) ||
           (role == 'technician' && grants.hasOnly(['branch.read', 'repair.read', 'repair.write', 'inventory.read', 'customer.read'])) ||
           (role == 'warehouse_keeper' && grants.hasOnly(['branch.read', 'inventory.read', 'inventory.write', 'transfer.request'])) ||
-          (role == 'accountant' && grants.hasOnly(['branch.read', 'sales.read', 'purchase.read', 'finance.read', 'finance.write', 'cost.read', 'profit.read', 'audit.read'])) ||
+          (role == 'accountant' && grants.hasOnly(['branch.read', 'sales.read', 'purchase.read', 'finance.read', 'finance.write', 'cost.read', 'profit.read', 'audit.read', 'payroll.review'])) ||
           (role == 'purchasing_officer' && grants.hasOnly(['branch.read', 'purchase.read', 'purchase.write', 'inventory.read', 'cost.read', 'prices.request'])) ||
           (role == 'auditor' && grants.hasOnly(['branch.read', 'sales.read', 'repair.read', 'inventory.read', 'purchase.read', 'finance.read', 'cost.read', 'profit.read', 'audit.read']))
       ;
@@ -2178,6 +2178,105 @@ service cloud.firestore {
       allow get: if settlementRead(branchId);
       allow create: if settlementWrite(branchId) && refId(rid) && settleLockNew(branchId,rid,request.resource.data);
       allow list, update, delete: if false;
+    }
+
+    // Payroll: owner-controlled rates and private immutable calculation.
+    // Explicitly granted accountant review does not grant general staff access.
+    function payScope(b) {
+      let m = me();
+      let branch = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)).data;
+      return signed() && sparkRealBranch(b) && m.active == true && branch.active == true
+        && (m.role == 'owner' || (b in m.branchIds && m.role == 'accountant'
+          && m.permissions.hasAll(['branch.read','finance.read','payroll.review'])));
+    }
+    function payCashRead(b) {
+      let m = me();
+      let branch = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)).data;
+      return signed() && sparkRealBranch(b) && m.active == true && branch.active == true
+        && (m.role == 'owner' || (b in m.branchIds && m.permissions.hasAll(['branch.read','finance.read'])));
+    }
+    function payProfile(u) { return /databases/$(database)/documents/erp/catchmobile/payrollProfiles/$(u); }
+    function payDraft(b,id) { return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/payrollDrafts/$(id); }
+    function payLock(key) { return /databases/$(database)/documents/erp/catchmobile/payrollMonthLocks/$(key); }
+    function payPeriod(m) { return m is string && m.matches('^20[0-9]{2}-(0[1-9]|1[0-2])$'); }
+    function payConfig(u,d) {
+      let p = get(/databases/$(database)/documents/members/$(u)).data;
+      return d.keys().hasOnly(['branch','mode','base','rateBps','jobRate','updatedBy','updatedAt'])
+        && refId(u) && p.role != 'owner' && d.branch in p.branchIds && activeBranch(d.branch)
+        && d.mode in ['none','sales','repair'] && (d.mode != 'sales' || p.role in ['sales_rep','cashier'])
+        && (d.mode != 'repair' || p.role == 'technician')
+        && sparkMoney(d.base) && sparkMoney(d.jobRate) && d.rateBps is int && d.rateBps >= 0 && d.rateBps <= 10000
+        && (d.mode == 'sales' || d.rateBps == 0) && (d.mode == 'repair' || d.jobRate == 0)
+        && d.updatedBy == request.auth.uid && d.updatedAt == request.time;
+    }
+    match /erp/catchmobile/payrollProfiles/{uid} {
+      allow get,list: if owner();
+      allow create,update: if owner() && payConfig(uid,request.resource.data);
+      allow delete: if false;
+    }
+    function payInput(b,d) {
+      let p = get(payProfile(d.employee)).data;
+      let c = get(/databases/$(database)/documents/members/$(d.employee)).data;
+      return d.keys().hasOnly(['employee','employeeName','month','branch','mode','base','rateBps','jobRate','salesBasis','sold','returned','invoiceCount','returnCount','jobs','allowance','deduction','social','tax','commission','gross','net','evidence','actor','at','status','decidedBy','decidedAt','decisionReason'])
+        && refId(d.employee) && d.employeeName == c.name && d.branch == b && p.branch == b && payPeriod(d.month)
+        && d.mode == p.mode && d.base == p.base && d.rateBps == p.rateBps && d.jobRate == p.jobRate
+        && sparkMoney(d.sold) && sparkMoney(d.returned) && sparkMoney(d.salesBasis)
+        && d.invoiceCount is int && d.invoiceCount >= 0 && d.invoiceCount <= 1000 && d.returnCount is int && d.returnCount >= 0 && d.returnCount <= 1000
+        && d.jobs is int && d.jobs >= 0 && d.jobs <= 10000
+        && (d.mode == 'sales' ? d.salesBasis == (d.sold >= d.returned ? d.sold - d.returned : 0) : d.salesBasis == 0 && d.sold == 0 && d.returned == 0 && d.invoiceCount == 0 && d.returnCount == 0)
+        && (d.mode == 'repair' || d.jobs == 0)
+        && sparkMoney(d.allowance) && sparkMoney(d.deduction) && sparkMoney(d.social) && sparkMoney(d.tax)
+        && sparkMoney(d.gross) && sparkMoney(d.net) && sparkMoney(d.commission)
+        && d.commission == (d.mode == 'sales' ? int((d.salesBasis * d.rateBps + 5000) / 10000) : d.mode == 'repair' ? d.jobs*d.jobRate : 0)
+        && d.gross == d.base + d.allowance + d.commission && d.net == d.gross-d.deduction-d.social-d.tax
+        && note(d.evidence) && d.actor == request.auth.uid && d.at == request.time
+        && d.status == 'pending' && d.decidedBy == null && d.decidedAt == null && d.decisionReason == null
+        && !exists(payLock(d.employee+'_'+d.month));
+    }
+    function payApprove(b,id,d) {
+      let key = d.employee+'_'+d.month;
+      let l = getAfter(payLock(key)).data;
+      return !exists(payLock(key)) && l.branch == b && l.draftId == id && l.employee == d.employee
+        && l.month == d.month && l.approvedBy == request.auth.uid && l.at == request.time;
+    }
+    match /erp/catchmobile/branches/{branchId}/payrollDrafts/{id} {
+      allow get,list: if payScope(branchId);
+      allow create: if owner() && payScope(branchId) && refId(id) && payInput(branchId,request.resource.data);
+      allow update: if payScope(branchId) && resource.data.actor != request.auth.uid
+        && decided(resource.data,request.resource.data,['approved','rejected'])
+        && (request.resource.data.status == 'rejected' || payApprove(branchId,id,request.resource.data));
+      allow update: if owner() && resource.data.actor == request.auth.uid && decided(resource.data,request.resource.data,['cancelled']);
+      allow delete: if false;
+    }
+    match /erp/catchmobile/payrollMonthLocks/{key} {
+      allow get: if owner() || (resource != null && payScope(resource.data.branch));
+      allow create: if payScope(request.resource.data.branch)
+        && request.resource.data.keys().hasOnly(['branch','draftId','employee','month','approvedBy','at'])
+        && refId(request.resource.data.draftId) && refId(request.resource.data.employee) && payPeriod(request.resource.data.month)
+        && key == request.resource.data.employee+'_'+request.resource.data.month
+        && request.resource.data.approvedBy == request.auth.uid && request.resource.data.at == request.time
+        && get(payDraft(request.resource.data.branch,request.resource.data.draftId)).data.status == 'pending'
+        && getAfter(payDraft(request.resource.data.branch,request.resource.data.draftId)).data.status == 'approved'
+        && getAfter(payDraft(request.resource.data.branch,request.resource.data.draftId)).data.decidedBy == request.auth.uid
+        && getAfter(payDraft(request.resource.data.branch,request.resource.data.draftId)).data.employee == request.resource.data.employee
+        && getAfter(payDraft(request.resource.data.branch,request.resource.data.draftId)).data.month == request.resource.data.month;
+      allow list,update,delete: if false;
+    }
+    // Anonymous financial movement: no employee name/UID, salary structure or deductions.
+    // One full actual payout linked to the independently approved payroll draft.
+    function payMovement(b,id,d) {
+      let p = get(payDraft(b,id)).data;
+      let l = get(payLock(p.employee+'_'+p.month)).data;
+      return d.keys().hasOnly(['amount','method','actor','approvedBy','at'])
+        && p.status == 'approved' && p.decidedBy != p.actor && l.draftId == id && l.branch == b
+        && l.approvedBy == p.decidedBy && d.approvedBy == p.decidedBy
+        && d.amount == p.net && sparkMoney(d.amount) && d.amount > 0
+        && d.method in ['cash','card','cliq','bank'] && d.actor == request.auth.uid && d.at == request.time;
+    }
+    match /erp/catchmobile/branches/{branchId}/payrollCashMovements/{id} {
+      allow get,list: if payCashRead(branchId);
+      allow create: if owner() && payScope(branchId) && refId(id) && payMovement(branchId,id,request.resource.data);
+      allow update,delete: if false;
     }
 
     match /{document=**} { allow read, write: if false; }

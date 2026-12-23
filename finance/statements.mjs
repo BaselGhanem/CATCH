@@ -28,6 +28,6 @@ export function periodStatement(result,profitAllowed){
  // This is a sales-only contribution; repair income, payroll and unposted items are excluded.
  const contribution=margin!==null&&s.expenses!==null&&complete?margin-s.expenses:null;
  const tender=['cash','card','cliq','bank'].map(k=>{const t=result.totals[k]??{debit:0,credit:0};return {account:k,inflow:t.debit,outflow:t.credit,net:t.debit-t.credit};});
- const cashCoverage=complete&&[s.expenses,s.collected,s.supplierPaid,s.refundPaid,s.transferred].every(v=>v!==null);
- return {netSales:s.net,cost:margin===null?null:s.cogs-s.returnedCost,margin,expenses:s.expenses,contribution,tender,cashCoverage};
+ const cashCoverage=complete&&[s.expenses,s.collected,s.supplierPaid,s.refundPaid,s.transferred,s.payrollPaid].every(v=>v!==null);
+ return {netSales:s.net,cost:margin===null?null:s.cogs-s.returnedCost,margin,expenses:s.expenses,payrollPaid:s.payrollPaid,contribution,tender,cashCoverage};
 }

@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {payrollMath,salesCommissionBasis} from './payroll-model.mjs';
+import {project} from './model.mjs';
+import {reconcile} from './cash-model.mjs';
+const base={mode:'sales',base:300000,rateBps:500,jobRate:0,salesBasis:90000,jobs:0,allowance:5000,deduction:2000,social:1000,tax:0};
+assert.deepEqual(payrollMath(base),{commission:4500,gross:309500,net:306500});
+assert.equal(payrollMath({...base,mode:'repair',salesBasis:0,jobs:5,jobRate:1000}).commission,5000);
+assert.throws(()=>payrollMath({...base,deduction:1000000}));
+const at=new Date('2026-11-01T00:00:00Z'),s={id:'sale',actor:'rep',format:'spark-v1',sku:'a',qty:5,unitPrice:1000,tax:500,total:5500,at,paid:{cash:5500,card:0,cliq:0}},r={id:'r',actor:'other',format:'return-spark-v1',sku:'a',saleId:'sale',qty:1,beforeQty:0,total:1100};
+assert.deepEqual(salesCommissionBasis('rep',[s],[r],new Map([['sale',s]])),{sold:5000,returned:1000,salesBasis:4000,invoiceCount:1,returnCount:1});
+assert.equal(salesCommissionBasis('other',[s],[r],new Map([['sale',s]])).salesBasis,0);
+assert.throws(()=>salesCommissionBasis('rep',[s],[r],new Map()));
+const payroll={id:'uuid',amount:1000,method:'cash',actor:'owner',approvedBy:'accountant',at};
+const p=project({payrollPayments:[payroll]});assert.equal(p.summary.payrollPaid,1000);assert.equal(p.totals.payroll.debit,1000);assert.equal(p.totals.cash.credit,1000);
+assert.equal(reconcile({actor:'owner',openingCash:5000,state:'open'},{payrollPayments:[payroll]}).expected.cash,4000);
+console.log('Payroll calculations and anonymous payout projections checked');
