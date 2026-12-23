@@ -12,7 +12,7 @@ const db=id=>env.authenticatedContext(id,{firebase:{sign_in_provider:'google.com
 const status=async(d,b,id)=>{const r=refs(d,b);return Promise.all([r.register,r.stock(id)].map(async x=>(await getDocFromServer(x)).data()));};
 const member={role:'cashier',active:true,name:'Cashier',branchIds:[branch],permissions:['branch.read','sales.write','finance.write'],lastAudit:'old'};
 before(async()=>{
- env=await initializeTestEnvironment({projectId:'demo-catchmobile',firestore:{rules:readFileSync(new URL('../firestore.rules',import.meta.url),'utf8')}});
+ env=await initializeTestEnvironment({projectId:'demo-catchmobile',firestore:{rules:readFileSync(process.env.CATCH_RULES_FILE || new URL('../firestore.rules',import.meta.url),'utf8')}});
  await env.withSecurityRulesDisabled(async c=>{
   const d=c.firestore(),batch=writeBatch(d);
   for(const [id,data] of Object.entries({owner:{role:'owner',active:true},cashier:member,cashier2:member,adapterCashier:{...member,branchIds:[adapterBranch]},disabled:{...member,active:false},partial:{...member,permissions:['sales.write']}}))batch.set(doc(d,'members',id),data);

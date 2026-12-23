@@ -1,0 +1,16 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CATCH | الجرد الفعلي</title><link rel="stylesheet" href="../pos/ui.css"><link rel="stylesheet" href="count.css"><script src="../workspace-entry.js?v=1" data-route="branch-stockcount"></script></head>
+<body><main class="app"><header><div><p class="kicker">CATCH / PHYSICAL INVENTORY</p><h1>الجرد الفعلي للمخزون</h1><p>سجل الكمية الموجودة فعليا. يبقى رصيد النظام دون تعديل حتى الاعتماد من حساب مستقل.</p></div><span class="badge">جرد حسب الصنف والفرع</span></header>
+<p id="status" role="status" aria-live="polite"></p><button id="login" hidden>الدخول عبر Google</button><button id="logout" hidden>خروج</button>
+<div id="work" hidden><section class="picker"><label>الفرع الفعال<select id="branch"></select></label><button type="button" id="refresh">تحديث من Firebase</button></section>
+<div class="count-kpis"><section><small>الاصناف المؤهلة</small><strong id="eligible">—</strong></section><section><small>طلبات بانتظار الاعتماد</small><strong id="pending">—</strong></section><section><small>المعتمدة ضمن اخر 100 طلب</small><strong id="posted">—</strong></section></div>
+<section id="count-panel" hidden><h2>تسجيل جرد صنف</h2><p class="muted">للاصناف غير المسلسلة فقط؛ الاجهزة ذات IMEI تحتاج جرد وحدات ولا يتم تعديلها من هنا.</p><form id="count-form">
+<label>بحث بالصنف او SKU<input id="search" type="search" placeholder="اكتب الاسم او رمز الصنف" autocomplete="off"></label>
+<label>الصنف<select required id="sku"></select></label>
+<div class="fields count-fields"><label>الرصيد عند قراءة الصنف<input id="before" readonly placeholder="اختر صنفا"></label><label>الكمية الموجودة فعليا<input required id="counted" type="number" min="0" max="1000000" step="1" placeholder="ادخل العدد الفعلي"></label></div>
+<p class="diff" id="difference" aria-live="polite">اكتب العدد الفعلي لتظهر نتيجة الفرق.</p>
+<label>سبب الجرد / ملاحظات<textarea id="reason" required maxlength="300" rows="2" placeholder="جرد دوري، اختلاف عد فعلي..."></textarea></label>
+<button type="submit" id="submit" class="primary">ارسال للاعتماد</button></form></section>
+<section><div class="section-title"><div><h2>الطلبات وقرارات الاعتماد</h2><p class="muted">كل الطلبات المعلقة (حتى 300) واخر 100 طلب. اعتماد الطلب يحدث الرصيد والحركة معا.</p></div></div><div class="count-roll" id="requests"></div></section>
+<section><h2>سجل حركات الجرد المعتمدة</h2><p class="muted">اخر 100 حركة، غير قابلة للتعديل. الكميات فقط؛ لا يتم احتساب قيد مالي او تكلفة تقديرية.</p><div class="count-roll" id="movements"></div></section></div>
+<dialog id="decision"><form method="dialog" id="decision-form"><h2 id="decision-title"></h2><p id="decision-summary"></p><label>سبب القرار<textarea id="decision-reason" maxlength="300" rows="3" required></textarea></label><div class="actions"><button type="submit" class="primary" id="confirm-decision">تأكيد</button><button type="button" id="cancel-decision">رجوع</button></div></form></dialog>
+</main><script type="module" src="count.mjs"></script></body></html>

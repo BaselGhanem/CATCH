@@ -18,6 +18,7 @@ def canonical(s):
 def index(s):
     m = masked(s)
     functions = {}
+    scopes = {}
     allows = collections.Counter()
     def close(i):
         depth = 1
@@ -42,6 +43,7 @@ def index(s):
                 if name in functions:
                     raise ValueError('Duplicate helper: ' + name)
                 functions[name] = canonical(s[pos:e + 1])
+                scopes[name] = path
             elif match:
                 child_start = pos + match.end()
                 e = close(child_start)
@@ -54,16 +56,18 @@ def index(s):
             pos = e + 1
     start = re.search(r'match\s*/databases/\{database\}/documents\s*\{', m).end()
     walk(start, close(start), '/databases/{database}/documents')
-    return functions, allows
+    return functions, allows, scopes
 
 
-a=index(Path(sys.argv[1]).read_text()); b=index(Path(sys.argv[2]).read_text())
-aliases={f'fn{n:x}':name for n,name in enumerate(sorted(a[0]))}
-# Replace identifiers in calls/declarations only (not literals or object member methods).
-def undo(s):
-    pattern=LITERALS+r"|(fn[0-9a-f]+)(?=\()"
-    return re.sub(pattern,lambda m:aliases[m.group(1)] if m.group(1) in aliases else m.group(),s)
-assert a[0]=={aliases[k]:undo(v.replace('function'+k+'(', 'function'+aliases[k]+'(',1)) for k,v in b[0].items()}
-grants=collections.Counter({(p,e):n for (p,e),n in a[1].items() if not re.fullmatch(r'allow[\w,]+:iffalse;',e)})
-assert grants==collections.Counter({(p,undo(e)):n for (p,e),n in b[1].items()})
-print('All',len(a[0]),'helper bodies and',sum(grants.values()),'potentially granting conditions preserved, removed only',sum(a[1].values())-sum(grants.values()),'explicit false unconditional denies.')
+if __name__ == "__main__":
+    a=index(Path(sys.argv[1]).read_text()); b=index(Path(sys.argv[2]).read_text())
+    aliases={f'Z{n:x}':name for n,name in enumerate(sorted(a[0]))}
+    # Replace identifiers in calls/declarations only (not literals or object member methods).
+    def undo(s):
+        pattern=LITERALS+r"|(Z[0-9a-f]+)(?=\()"
+        return re.sub(pattern,lambda m:aliases[m.group(1)] if m.group(1) in aliases else m.group(),s)
+    assert a[0]=={aliases[k]:undo(v.replace('function'+k+'(', 'function'+aliases[k]+'(',1)) for k,v in b[0].items()}
+    assert a[2]=={aliases[k]:path for k,path in b[2].items()}
+    grants=collections.Counter({(p,e):n for (p,e),n in a[1].items() if not re.fullmatch(r'allow[\w,]+:iffalse;',e)})
+    assert grants==collections.Counter({(p,undo(e)):n for (p,e),n in b[1].items()})
+    print('All',len(a[0]),'helper bodies and',sum(grants.values()),'potentially granting conditions preserved, removed only',sum(a[1].values())-sum(grants.values()),'explicit false unconditional denies.')

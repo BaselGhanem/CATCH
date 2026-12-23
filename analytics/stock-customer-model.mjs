@@ -1,0 +1,140 @@
+// Read-only operational intelligence. All quantity and customer claims are scoped to verified posted sources.
+import {dateKey,deriveSales,saleLines,DAY} from './model.mjs';
+const int=x=>Number.isSafeInteger(x)&&x>=0;
+const good=x=>typeof x==='string'&&/^[A-Za-z0-9_.-]{1,128}$/.test(x)&&!['.','..'].includes(x);
+const epoch=x=>x==null?NaN:+(x?.toDate?.()??new Date(x));
+const day=x=>+new Date(x+'T00:00:00Z');
+const shift=(x,n)=>new Date(day(x)+n*DAY).toISOString().slice(0,10);
+const ageDays=(stamp,today)=>{const k=dateKey(stamp);return k&&k<=today?Math.round((day(today)-day(k))/DAY):null;};
+export function previousPeriod({from,to}){
+ const days=Math.round((day(to)-day(from))/DAY)+1;
+ return {from:shift(from,-days),to:shift(from,-1)};
+}
+const inventoryKeys=new Set(['id','productId','qty','costVersion','openedAt','updatedAt','lastSaleId','lastReturnId']);
+const knownInventoryHistory=i=>Object.keys(i).every(k=>inventoryKeys.has(k))&&good(i.productId)&&(!i.id||i.id===i.productId)&&good(i.costVersion);
+const bins=()=>({young:0,medium:0,old:0,unknown:0,dated:0,maxAge:null});
+function addAge(a,qty,age){
+ if(!int(qty)||!qty)return;
+ if(age==null){a.unknown+=qty;return;}
+ a.dated+=qty;a.maxAge=a.maxAge==null?age:Math.max(a.maxAge,age);
+ a[age<=30?'young':age<=90?'medium':'old']+=qty;
+}
+// This is acquisition/opening age, never "time since last sale". Returned stock retains acquisition age.
+function itemAge(b,i,p,today){
+ const a=bins();if(i.qty===0)return a;
+ if(p.trackSerial===true){
+  const available=(b.devices??[]).filter(d=>d.productId===i.productId&&d.status==='متوفر');
+  if(!b.devices||available.length!==i.qty||new Set(available.map(d=>d.id)).size!==available.length||available.some(d=>!good(d.id)))addAge(a,i.qty,null);
+  else for(const d of available)addAge(a,1,ageDays(d.openedAt,today));
+ }else if(p.trackSerial===false&&knownInventoryHistory(i)&&i.updatedAt==null&&i.lastSaleId==null&&i.lastReturnId==null){
+  addAge(a,i.qty,ageDays(i.openedAt,today));
+ }else addAge(a,i.qty,null);
+ return a;
+}
+function branchFlows(b,opts){
+ const s=deriveSales([b],{...opts,actor:'',sku:'',category:''});
+ const rows=new Map(), ids=new Set();
+ let valid=s.valid;
+ function row(sku){if(!rows.has(sku))rows.set(sku,{sold:0,returned:0,sellable:0,latestSale:null,latestReturn:null,ambiguous:false});return rows.get(sku);}
+ function latest(r,key,event){
+  if(!Number.isFinite(epoch(event.at))||!good(event.id)){valid=false;return;}
+  const old=r[key];
+  if(old&&epoch(old.at)===epoch(event.at)&&old.id!==event.id)r.ambiguous=true;
+  if(!old||epoch(event.at)>epoch(old.at))r[key]=event;
+ }
+ for(const sale of b.sales??[]){
+  const k=dateKey(sale.at);if(!k||k<opts.from||k>opts.to||ids.has('s/'+sale.id)){valid=false;continue;}
+  ids.add('s/'+sale.id);
+  const lines=saleLines(sale);if(!lines){valid=false;continue;}
+  for(const line of lines){const r=row(line.sku);r.sold+=line.qty;latest(r,'latestSale',sale);}
+ }
+ for(const ret of b.returns??[]){
+  const k=dateKey(ret.at);
+  if(!k||k<opts.from||k>opts.to||ids.has('r/'+ret.id)||!['sellable','damaged'].includes(ret.condition)||!int(ret.qty)||ret.qty===0){valid=false;continue;}
+  ids.add('r/'+ret.id);const r=row(ret.sku);r.returned+=ret.qty;
+  if(ret.condition==='sellable'){r.sellable+=ret.qty;latest(r,'latestReturn',ret);}
+ }
+ return {valid,rows};
+}
+function verifiedQuantityTurnover(i,p,flow,valid,opts,today){
+ // Original opening row, only sale/sellable-return mutation fields detected; other workflows
+ // leave separate markers. New/unknown fields conservatively disqualify reconstruction.
+ // We do not attempt a historical closing balance. Current-day report is intraday.
+ const opened=dateKey(i.openedAt);
+ if(!valid||opts.to!==today||p.trackSerial!==false||!knownInventoryHistory(i)||!opened||opened>=opts.from||flow.ambiguous)return null;
+ const lastSale=flow.latestSale,lastReturn=flow.latestReturn,updated=dateKey(i.updatedAt);
+ if(i.updatedAt!=null&&(!updated||updated>today))return null;
+ if(lastSale&&i.lastSaleId!==lastSale.id||lastReturn&&i.lastReturnId!==lastReturn.id)return null;
+ const latest=Math.max(epoch(lastSale?.at)||0,epoch(lastReturn?.at)||0);
+ if(latest>0&&epoch(i.updatedAt)!==latest)return null;
+ if(!latest&&updated&&updated>=opts.from)return null;
+ if(!updated&&(i.lastSaleId!=null||i.lastReturnId!=null))return null;
+ const opening=i.qty+flow.sold-flow.sellable, net=flow.sold-flow.returned;
+ if(!int(opening)||!int(net))return null;
+ // Return movements can be from before the period. Negative net or nonpositive mean is not a ratio.
+ const average=(opening+i.qty)/2;
+ if(average<=0)return null;
+ return {opening,closing:i.qty,average,net,turns:net/average};
+}
+export function inventoryIntelligence(branches,opts,today=dateKey(new Date())){
+ const days=Math.round((day(opts.to)-day(opts.from))/DAY)+1, rows=[], age=bins();
+ let available=true, units=0, knownTurnover=0, unavailableRows=0;
+ for(const b of branches){
+  if(!b.inventory||!b.catalog){available=false;unavailableRows++;continue;}
+  const flows=branchFlows(b,opts);
+  for(const i of b.inventory){
+   const sku=i.productId,p=b.catalog.get(sku);
+   if(opts.sku&&sku!==opts.sku)continue;
+   if(!p||!int(i.qty)){available=false;unavailableRows++;continue;}
+   if(opts.category&&p.category!==opts.category)continue;
+   const a=itemAge(b,i,p,today),f=flows.rows.get(sku)??{sold:0,returned:0,sellable:0,latestSale:null,latestReturn:null,ambiguous:false};
+   const net=flows.valid?f.sold-f.returned:null,
+    daily=net!=null&&net>0&&days>0&&opts.to<=today?net/days:null,
+    cover=daily!=null?i.qty/daily:null,
+    turnover=verifiedQuantityTurnover(i,p,f,flows.valid,opts,today);
+   if(turnover)knownTurnover++;
+   units+=i.qty;for(const key of ['young','medium','old','unknown','dated'])age[key]+=a[key];
+   if(a.maxAge!=null)age.maxAge=age.maxAge==null?a.maxAge:Math.max(age.maxAge,a.maxAge);
+   rows.push({branch:b.name,branchId:b.id,sku,name:p.name||sku,qty:i.qty,net,daily,cover,turnover,age:a,lastMovement:dateKey(i.updatedAt)});
+  }
+ }
+ return {available,units:available?units:null,age:available?age:null,rows,knownTurnover,unavailableRows,today,days};
+}
+function linkedSchedule(s,p){
+ const principal=s.total-['cash','card','cliq'].reduce((sum,k)=>sum+(int(s.paid?.[k])?s.paid[k]:NaN),0);
+ return good(s.creditId)&&p&&p.id===s.creditId&&good(p.customerId)&&p.receiptId===s.id&&p.state==='open'&&p.actor===s.actor&&Number.isFinite(epoch(s.at))&&epoch(p.at)===epoch(s.at)&&int(principal)&&principal>0&&p.principal===principal;
+}
+function customersFor(b,sales,schedules,opts){
+ const counts=new Map(),seen=new Set();let verifiedInvoices=0,allInvoices=0,creditInvoices=0,complete=Array.isArray(sales);
+ for(const s of sales??[]){
+  const k=dateKey(s.at);
+  if(!k||k<opts.from||k>opts.to||!good(s.id)||seen.has(s.id)||!saleLines(s)){complete=false;continue;}
+  seen.add(s.id);allInvoices++;
+  // Ordinary cash and exchange invoices do not record immutable CRM identity. Never infer
+  // a customer from the employee, payment card, product, phone, or similar-looking IDs.
+  if(s.format!=='spark-credit-v1')continue;
+  creditInvoices++;
+  const p=schedules?.get(s.creditId);
+  if(!linkedSchedule(s,p)){complete=false;continue;}
+  verifiedInvoices++;const customer=JSON.stringify([b.id,p.customerId]);
+  counts.set(customer,(counts.get(customer)??0)+1);
+ }
+ return {complete,allInvoices,creditInvoices,verifiedInvoices,counts};
+}
+function aggregateCustomer(rows,previous){
+ const current=rows.map(x=>x.current),prior=rows.map(x=>x.prior);
+ const complete=current.every(x=>x.complete),priorComplete=previous&&prior.every(x=>x?.complete);
+ const sum=(arr,key)=>arr.reduce((n,x)=>n+x[key],0);
+ const unique=complete?sum(current.map(x=>({size:x.counts.size})),'size'):null;
+ const repeat=complete?current.reduce((n,x)=>n+[...x.counts.values()].filter(v=>v>=2).length,0):null;
+ const priorCustomers=priorComplete?prior.reduce((n,x)=>n+x.counts.size,0):null;
+ const retained=complete&&priorComplete?rows.reduce((n,x)=>n+[...x.prior.counts.keys()].filter(k=>x.current.counts.has(k)).length,0):null;
+ const allInvoices=complete?sum(current,'allInvoices'):null,linked=complete?sum(current,'verifiedInvoices'):null;
+ return {complete,priorComplete:!!priorComplete,allInvoices,linked,creditInvoices:complete?sum(current,'creditInvoices'):null,coverage:allInvoices>0?linked/allInvoices:null,
+  unique,repeat,repeatRate:unique>0?repeat/unique:null,priorCustomers,retained,retentionRate:priorCustomers>0&&retained!=null?retained/priorCustomers:null};
+}
+export function customerIntelligence(branches,opts,{compare=false,previous=previousPeriod(opts)}={}){
+ const rows=branches.map(b=>({branch:b.name,id:b.id,current:customersFor(b,b.sales,b.creditSchedules,opts),prior:compare?customersFor(b,b.priorSales,b.priorCreditSchedules,previous):null}));
+ const summarize=x=>aggregateCustomer(x,compare);
+ return {...summarize(rows),rows:rows.map(x=>({branch:x.branch,...summarize([x])})),previous:compare?previous:null};
+}

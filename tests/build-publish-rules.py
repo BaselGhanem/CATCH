@@ -16,7 +16,7 @@ while i<len(t):
 t=out
 # function names only, recognized declaration and invocation; no replacement within strings or fields.
 names={t[i+1] for i,x in enumerate(t[:-2]) if x=='function' and t[i+2]=='('}
-aliases={x:f'fn{n:x}' for n,x in enumerate(sorted(names))}
+aliases={x:f'Z{n:x}' for n,x in enumerate(sorted(names))}
 assert not set(aliases.values()) & set(t)
 for i in range(len(t)-1):
  if t[i] in aliases and t[i+1]=='(' and (i==0 or t[i-1]!='.'):

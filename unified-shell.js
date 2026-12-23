@@ -3,6 +3,7 @@
  const modules=[
   {key:'branch-sales',label:'نقطة البيع',path:'pos/branch.html',grants:['inventory.read'],any:['sales.read','sales.write']},
   {key:'branch-stock',label:'المخزون والتحويلات',path:'branches.html',grants:['inventory.read']},
+  {key:'branch-stockcount',label:'الجرد الفعلي',path:'inventory/count.html',grants:['inventory.read']},
   {key:'branch-opening',label:'ادخال رصيد افتتاحي',path:'pos/opening.html',owner:true},
   {key:'branch-returns',label:'المرتجعات',path:'pos/returns.html',grants:['sales.read']},
   {key:'branch-repairs',label:'الصيانة',path:'repairs/live.html',grants:['repair.read']},

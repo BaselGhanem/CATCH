@@ -1,6 +1,6 @@
 import {doc,collection,query,limit,getDocsFromServer,runTransaction,serverTimestamp,where} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
-import {signedFils,reconcileAmounts,tenderEvidence,fingerprint,sameEvidence,channels} from './reconciliation-model.mjs';
-import {localDay} from './model.mjs';
+import {signedFils,reconcileAmounts,tenderEvidence,fingerprint,sameEvidence,channels} from './reconciliation-model.mjs?v=20261223-3';
+import {localDay} from './model.mjs?v=20261223-3';
 import {exportXlsx} from '../exports/xlsx.mjs';
 const $=id=>document.getElementById(id),el=(t,v)=>{const e=document.createElement(t);e.textContent=v;return e;};
 const money=n=>(n/1000).toLocaleString('en-JO',{minimumFractionDigits:3,maximumFractionDigits:3})+' JOD';

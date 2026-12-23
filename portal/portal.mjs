@@ -2,6 +2,7 @@ import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase
 import {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import * as fs from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import {validBranch,validReference,kinds,states,intent,quoteState,sameIntent} from './model.mjs';
+import {printableSummary} from './projections.mjs?v=20261223-3';
 const app=initializeApp({apiKey:'AIzaSyAkLxyX9UOCk7AwwMdGiZ8ITiR_rKrFfmA',authDomain:'catch-262b5.firebaseapp.com',projectId:'catch-262b5',appId:'1:596446097181:web:d54fac69ddafa0d9273bf4'});
 const auth=getAuth(app),db=fs.getFirestore(app),provider=new GoogleAuthProvider();
 provider.setCustomParameters({prompt:'select_account'});
@@ -21,6 +22,7 @@ function clear(){
  $('request-form').reset();$('consent-form').reset();$('access').hidden=false;
 }
 function record(title,lines){const r=el('article',undefined,'record');r.append(el('h3',title));for(const line of lines)if(line)r.append(el('p',line));return r;}
+function downloadable(c,title,lines,ref,publishedAt){const r=record(title,lines),btn=el('button','تنزيل الملخص للطباعة','quiet');btn.type='button';btn.onclick=()=>{if(!current(c))return;run(c,async()=>{const fresh=await fs.getDocFromServer(ref);if(!current(c))return;if(!fresh.exists()||fresh.data().publishedAt?.toMillis()!==publishedAt?.toMillis()){status('تغير المستند. حدث الصفحة وحاول مجددا.');await load(c);return;}const blob=new Blob([printableSummary(title,lines)],{type:'text/html;charset=utf-8'}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download='CATCH-summary.html';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});};r.append(btn);return r;}
 function fill(id,rows,empty){$(id).replaceChildren(...(rows.length?rows:[el('p',empty)]));}
 function unavailable(id){fill(id,[],'تعذر تحميل سجلات هذا القسم. حاول التحديث.');}
 function sorted(rows){return rows.sort((a,b)=>((b.data().at??b.data().issuedAt??b.data().updatedAt)?.toMillis?.()??0)-((a.data().at??a.data().issuedAt??a.data().updatedAt)?.toMillis?.()??0));}
@@ -75,10 +77,10 @@ async function load(c){
   }
   if(!current(c))return;renderRepairs(c,repairs,answers);
  }else unavailable('repair-list');
- if(inv.status==='fulfilled')fill('invoice-list',inv.value.map(x=>{const d=x.data();return record('فاتورة '+(d.invoiceNo??x.id),['التاريخ: '+time(d.issuedAt),'المجموع: '+money(d.totalMills),'المدفوع: '+money(d.paidMills),'المتبقي: '+money(d.balanceMills)]);}), 'لا توجد ملخصات فواتير منشورة لحسابك.');else unavailable('invoice-list');
- if(war.status==='fulfilled')fill('warranty-list',war.value.map(x=>{const d=x.data();return record('كفالة '+(d.productName??x.id),['رقم المرجع: '+x.id,'الحالة: '+label(d.status),'تاريخ الانتهاء: '+time(d.expiresAt)]);}), 'لا توجد ملخصات كفالات منشورة لحسابك.');else unavailable('warranty-list');
+ if(inv.status==='fulfilled')fill('invoice-list',inv.value.map(x=>{const d=x.data(),title='فاتورة '+(d.invoiceNo??x.id),lines=['التاريخ: '+time(d.issuedAt),'المجموع: '+money(d.totalMills),'المدفوع: '+money(d.paidMills),'المتبقي: '+money(d.balanceMills),d.publishedAt?'آخر نشر من الفرع: '+time(d.publishedAt):''];return d.kind==='credit_invoice_summary'?downloadable(c,title,lines,ref(c,'invoiceSummaries',x.id),d.publishedAt):record(title,lines);}), 'لا توجد ملخصات فواتير منشورة لحسابك.');else unavailable('invoice-list');
+ if(war.status==='fulfilled')fill('warranty-list',war.value.map(x=>{const d=x.data(),title='كفالة '+(d.productName??x.id),lines=['رقم المرجع: '+x.id,'الحالة: '+(d.kind==='repair_warranty_summary'?(d.expiresAt?.toMillis()>Date.now()?'سارية':'منتهية'):label(d.status)),'تاريخ الانتهاء: '+time(d.expiresAt),d.terms?'الشروط: '+d.terms:'',d.publishedAt?'آخر نشر من الفرع: '+time(d.publishedAt):''];return d.kind==='repair_warranty_summary'?downloadable(c,title,lines,ref(c,'warrantyStatus',x.id),d.publishedAt):record(title,lines);}), 'لا توجد ملخصات كفالات منشورة لحسابك.');else unavailable('warranty-list');
  if(inbox.status==='fulfilled')fill('inbox-list',inbox.value.map(x=>{const d=x.data();return record(kinds[d.kind]??'طلب',['مرجع الطلب: '+x.id,d.reference?'مرجع الموضوع: '+d.reference:'',d.comment,'تم ارساله: '+time(d.at)]);}), 'لم ترسل طلبات حتى الآن.');else unavailable('inbox-list');
- if(appointments.status==='fulfilled'&&messages.status==='fulfilled')fill('updates-list',[...appointments.value.map(x=>{const d=x.data();return record('موعد '+x.id,['الحالة: '+label(d.status),'التاريخ: '+time(d.scheduledAt)]);}),...messages.value.map(x=>{const d=x.data();return record('رد الفرع',['التاريخ: '+time(d.at),String(d.message??'')]);})],'لا توجد مواعيد او ردود منشورة لحسابك.');else unavailable('updates-list');
+ if(appointments.status==='fulfilled'&&messages.status==='fulfilled')fill('updates-list',[...appointments.value.map(x=>{const d=x.data();return record('موعد '+x.id,['الحالة: '+(d.status==='confirmed'?'مؤكد':label(d.status)),'التاريخ: '+time(d.scheduledAt),d.reason?'سبب الالغاء: '+d.reason:'']);}),...messages.value.map(x=>{const d=x.data();return record('رد الفرع',['التاريخ: '+time(d.at),String(d.message??'')]);})],'لا توجد مواعيد او ردود منشورة لحسابك.');else unavailable('updates-list');
  const d=consent.value.data();$('consent-form').elements.whatsapp.checked=d?.whatsapp===true;$('consent-form').elements.email.checked=d?.email===true;
  $('access').hidden=true;$('workspace').hidden=false;$('workspace').inert=false;$('branch-name').textContent='الفرع: '+c.branch;
 }

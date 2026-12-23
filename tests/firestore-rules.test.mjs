@@ -8,7 +8,7 @@ const branch={name:'Main',address:'Amman',active:true,pricing:'central',lastAudi
 const manager={role:'branch_manager',active:true,name:'Manager',branchIds:['main'],permissions:['branch.read','staff.manage','sales.read','inventory.read','customer.read'],lastAudit:'old'};
 const cashier={role:'cashier',active:true,name:'Cashier',branchIds:['main'],permissions:['branch.read','sales.read','sales.write','inventory.read'],lastAudit:'old'};
 before(async()=>{
- env=await initializeTestEnvironment({projectId:'demo-catchmobile',firestore:{rules:readFileSync(new URL('../firestore.rules',import.meta.url),'utf8')}});
+ env=await initializeTestEnvironment({projectId:'demo-catchmobile',firestore:{rules:readFileSync(process.env.CATCH_RULES_FILE || new URL('../firestore.rules',import.meta.url),'utf8')}});
  await env.withSecurityRulesDisabled(async c=>{const d=c.firestore();for(const [p,v] of [
   ['members/owner',{role:'owner',active:true}],['members/manager',manager],['members/cashier',cashier],['members/disabled',{...cashier,active:false}],
   [root+'/branches/main',branch],[root+'/branches/other',{...branch,name:'Other'}],

@@ -1,0 +1,11 @@
+# Physical count workflow
+
+Open CATCH → بيع الفروع والمخزون → الجرد الفعلي. Available to active members with branch and inventory read grants; only those with inventory write may enter counts. An active owner or branch manager with those grants, who did not create the request, may independently reject or atomically approve/post it.
+
+- Read the current branch catalog + quantity stock; use search by name, SKU or barcode. Only nonserialized active catalog rows with a linked inventory product and server-recorded inventory version timestamp are eligible. The observed quantity and timestamp are stored; the count is an integer, and a reason is mandatory.
+- Submitting a count does not reserve or change stock. A quantity discrepancy may be zero, positive or negative. A changed inventory version (even if the quantity returned to the same number), a catalog change to serial tracking, or a disabled branch invalidates posting. Cancel or reject stale requests; enter a new count after a fresh physical count.
+- Independent approval and actual adjustment are one transaction: request status changes to posted, exact inventory quantity changes, and a permanent movement is created at the same request ID. Any missing/altered component is denied by security rules. Replaying approved requests cannot double-post. A rejection or cancellation does not affect stock.
+- Inspect all pending requests (bounded at 300, otherwise report limitation) plus latest 100 requests and latest 100 posted movements. Explicit limits of 1000 catalog/stock rows per branch; no silent partial totals. An auditable record contains original requester, independent decision actor, reason/time and before/after/delta quantities.
+- Serialized IMEI stock, opening/imported inventory without a supported timestamp, financial valuation, accounting journal and full multi-SKU count sessions are intentionally not implemented by this workflow. No costs are stored on these records, and no claim of complete financial accounting is made. No write tests on production.
+
+Rules module is a scoped group inside /databases/{database}/documents, after the shared helper declarations and before legacy matching groups to keep request evaluation under the Firestore expression cap. Requires existing shared signed, me, sparkRealBranch, refId, opened, decided helpers.

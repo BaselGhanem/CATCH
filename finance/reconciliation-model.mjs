@@ -15,7 +15,7 @@ export function reconcileAmounts(open,close,inflow,outflow){
 export function tenderEvidence(report,channel){
  verify(channels.includes(channel)&&report?.summary&&report.issues.length===0,'لا يمكن اعتماد تقرير ناقص او فيه استثناءات');
  const s=report.summary;
- verify([s.expenses,s.collected,s.supplierPaid,s.refundPaid,s.transferred,s.payrollPaid].every(positive),'احد مصادر الحركة غير متاح');
+ verify([s.expenses,s.collected,s.supplierPaid,s.refundPaid,s.transferred,s.payrollPaid,s.repairCollected].every(positive),'احد مصادر الحركة غير متاح');
  const details=[];
  for(const entry of report.entries){
   for(const row of entry.rows.filter(x=>x.account===channel)){

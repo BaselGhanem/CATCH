@@ -1,3 +1,4 @@
+import {mountRepairCharge} from './charge.mjs?v=20261223-3';
 import {mountRepairParts} from './parts-warranty.mjs';
 import {mountLifecycle} from './lifecycle.mjs';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
@@ -50,6 +51,7 @@ async function fetchIntakes(c){
   const parts=el('div');r.append(parts);
   mountRepairParts({container:parts,fs,db,branch:c.branch,intakeId:x.id,uid:c.uid,write:c.write,lead:c.review,owner:c.owner,isCurrent:()=>ctx===c});
   if(c.review&&c.write){
+   const billing=el('div');r.append(billing);mountRepairCharge({container:billing,fs,db,branch:c.branch,intakeId:x.id,uid:c.uid,isCurrent:()=>ctx===c});
    const quote=el('form');
    const uid=el('input'),amount=el('input'),days=el('input');
    const fields=[[uid,'UID العميل المحقق مسبقا'],[amount,'التقدير بالدينار'],[days,'الصلاحية بالايام']];

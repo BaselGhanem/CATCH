@@ -63,6 +63,61 @@ service cloud.firestore {
     function rlCanWrite(b) { return rlCanRead(b) && cap('repair.write'); }
     function rlLead() { return owner() || branchManager(); }
     function tiImei(v) { return v is string && v.matches('^[0-9]{15}$'); }
+    // Physical counts: exact nonserialized snapshot, independent review and atomic posting.
+    match /erp/catchmobile/branches {
+      function pcAccess(b,write,review) {
+        let m = me();
+        let branch = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)).data;
+        return signed() && sparkRealBranch(b) && branch.active == true && m.active == true
+          && (m.role == 'owner' || (b in m.branchIds && m.permissions.hasAll(['branch.read','inventory.read'])
+            && (!write || 'inventory.write' in m.permissions) && (!review || m.role == 'branch_manager')));
+      }
+      function pcQty(q) { return q is int && q >= 0 && q <= 1000000; }
+      function pcVersion(s) { return s.get('updatedAt',s.get('openedAt',null)); }
+      function pcRequest(b,id) { return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/physicalCountRequests/$(id); }
+      function pcMove(b,id) { return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/physicalCountMovements/$(id); }
+      function pcInventory(b,sku) { return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/inventory/$(sku); }
+      function pcCurrent(b,d,s) {
+        let p = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/catalog/$(d.sku)).data;
+        return s.productId == d.sku && s.qty == d.beforeQty && pcVersion(s) is timestamp
+          && pcVersion(s) == d.beforeVersion && p.productId == d.sku && p.get('active',true) == true && p.trackSerial == false;
+      }
+      function pcPost(b,id,sku) {
+        let p = pcRequest(b,id);
+        let d = get(p).data;
+        let n = getAfter(p).data;
+        let s = get(pcInventory(b,sku)).data;
+        let a = getAfter(pcInventory(b,sku)).data;
+        return pcAccess(b,true,true) && d.sku == sku && d.actor != request.auth.uid && decided(d,n,['posted'])
+          && pcCurrent(b,d,s) && a.diff(s).affectedKeys().hasOnly(['qty','lastStockCountId','updatedAt'])
+          && a.qty == d.countedQty && a.lastStockCountId == id && a.updatedAt == request.time
+          && !exists(pcMove(b,id))
+          && getAfter(pcMove(b,id)).data == {'sku':sku,'beforeQty':d.beforeQty,'countedQty':d.countedQty,
+            'delta':d.countedQty-d.beforeQty,'requestActor':d.actor,'approvedBy':request.auth.uid,'at':request.time};
+      }
+      match /{branchId}/physicalCountRequests/{id} {
+        allow get,list: if pcAccess(branchId,false,false);
+        allow create: if pcAccess(branchId,true,false) && refId(id)
+          && request.resource.data.keys().hasOnly(['sku','beforeQty','beforeVersion','countedQty','reason','actor','at','status','decidedBy','decidedAt','decisionReason'])
+          && refId(request.resource.data.sku) && pcQty(request.resource.data.beforeQty) && pcQty(request.resource.data.countedQty)
+          && opened(request.resource.data)
+          && pcCurrent(branchId,request.resource.data,get(pcInventory(branchId,request.resource.data.sku)).data);
+        allow update: if request.resource.data.status == 'posted' && pcPost(branchId,id,resource.data.sku);
+        allow update: if request.resource.data.status == 'rejected' && pcAccess(branchId,true,true) && resource.data.actor != request.auth.uid
+          && decided(resource.data,request.resource.data,['rejected']);
+        allow update: if request.resource.data.status == 'cancelled' && pcAccess(branchId,true,false) && resource.data.actor == request.auth.uid
+          && decided(resource.data,request.resource.data,['cancelled']);
+      }
+      match /{branchId}/physicalCountMovements/{id} {
+        allow get,list: if pcAccess(branchId,false,false);
+        allow create: if refId(id) && refId(request.resource.data.sku) && pcPost(branchId,id,request.resource.data.sku);
+      }
+      match /{branchId}/inventory/{sku} {
+        allow update: if request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastStockCountId'])
+          && refId(request.resource.data.get('lastStockCountId',''))
+          && pcPost(branchId,request.resource.data.lastStockCountId,sku);
+      }
+    }
     // Local rule group: members
     match /members {
       function roles(role, grants) {
@@ -2431,6 +2486,148 @@ service cloud.firestore {
         allow update: if reconAccess(branchId,true,false) && resource.data.actor == request.auth.uid
           && decided(resource.data,request.resource.data,['cancelled']);
         allow delete: if false;
+      }
+    }
+    // Customer-safe document projections and explicit appointment confirmation.
+    match /erp/catchmobile/branches {
+      function portalBoundCustomer(b,u) {
+        let a = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/portalAccess/$(u)).data;
+        return owner() && activeBranch(b) && a.active == true && a.verifiedAt is timestamp
+          && refId(a.customerRef)
+          && get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/crmContacts/$(a.customerRef)).data.archived == false;
+      }
+      function portalCustomerRef(b,u) {
+        return get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/portalAccess/$(u)).data.customerRef;
+      }
+      function portalCreditSummary(b,u,id,d) {
+        let sale = get(sparkSale(b,id)).data;
+        let plan = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/installmentSchedules/$(id)).data;
+        let p = /databases/$(database)/documents/erp/catchmobile/branches/$(b)/installmentBalances/$(id);
+        let paid = exists(p) ? get(p).data.paid : 0;
+        return refId(id) && sale.format == 'spark-credit-v1' && sale.creditId == id
+          && plan.receiptId == id && plan.customerId == portalCustomerRef(b,u) && plan.state == 'open'
+          && sparkMoney(paid) && paid <= plan.principal
+          && sale.total == sale.paid.cash + sale.paid.card + sale.paid.cliq + plan.principal
+          && d == {'kind':'credit_invoice_summary','receiptId':id,'invoiceNo':sale.number,'issuedAt':sale.at,
+            'totalMills':sale.total,'paidMills':sale.paid.cash+sale.paid.card+sale.paid.cliq+paid,
+            'balanceMills':plan.principal-paid,'publishedAt':request.time};
+      }
+      function portalRepairWarranty(b,u,id,d) {
+        let i = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/repairIntakes/$(id)).data;
+        let s = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/repairLifecycles/$(id)).data;
+        let w = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/repairServiceWarranties/$(id)).data;
+        return refId(id) && i.customerRef == portalCustomerRef(b,u) && s.state == 'delivered'
+          && w.issuedAt is timestamp && w.days is int && w.days >= 1 && w.days <= 365
+          && d == {'kind':'repair_warranty_summary','intakeId':id,'productName':w.get('service',''),'terms':w.get('terms',''),
+            'issuedAt':w.issuedAt,'expiresAt':w.issuedAt+duration.value(w.days,'d'),'publishedAt':request.time};
+      }
+      function customerAppointment(b,u,id,d) {
+        return refId(id) && get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/portalUsers/$(u)/inbox/$(id)).data.kind == 'appointment'
+          && d.keys().hasOnly(['kind','requestId','status','scheduledAt','confirmedAt','cancelledAt','reason'])
+          && d.kind == 'appointment_confirmation' && d.requestId == id && d.status == 'confirmed'
+          && d.scheduledAt is timestamp && d.scheduledAt > request.time && d.scheduledAt <= request.time+duration.value(90,'d')
+          && d.confirmedAt == request.time && d.cancelledAt == null && d.reason == null;
+      }
+      match /{b}/portalUsers/{u}/invoiceSummaries/{id} {
+        allow get: if portalBoundCustomer(b,u);
+        allow create,update: if portalBoundCustomer(b,u) && portalCreditSummary(b,u,id,request.resource.data);
+      }
+      match /{b}/portalUsers/{u}/warrantyStatus/{id} {
+        allow get: if portalBoundCustomer(b,u);
+        allow create,update: if portalBoundCustomer(b,u) && portalRepairWarranty(b,u,id,request.resource.data);
+      }
+      match /{b}/portalUsers/{u}/appointments/{id} {
+        allow get,list: if portalBoundCustomer(b,u);
+        allow create: if portalBoundCustomer(b,u) && customerAppointment(b,u,id,request.resource.data);
+        allow update: if portalBoundCustomer(b,u) && resource.data.kind == 'appointment_confirmation'
+          && resource.data.status == 'confirmed' && request.resource.data.status == 'cancelled'
+          && request.resource.data.cancelledAt == request.time && note(request.resource.data.reason)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','cancelledAt','reason']);
+      }
+    }
+    // Repair billing and payment: exact accepted quote, independent payment approval, immutable receipts.
+    match /erp/catchmobile/branches/{b} {
+      function rfinAccess(mode) {
+        let m = me();
+        let br = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)).data;
+        return signed() && sparkRealBranch(b) && br.active == true && m.active == true
+          && (m.role == 'owner' || (b in m.branchIds && 'branch.read' in m.permissions && (
+            (mode == 'lead' && m.role == 'branch_manager' && m.permissions.hasAll(['repair.read','repair.write']))
+            || (mode == 'review' && m.role in ['branch_manager','accountant'] && 'finance.read' in m.permissions)
+            || (mode == 'read' && 'finance.read' in m.permissions)
+            || (mode == 'write' && 'finance.write' in m.permissions)
+            || (mode == 'finance' && m.permissions.hasAny(['finance.read','finance.write']))
+            || (mode == 'charge' && (m.permissions.hasAny(['finance.read','finance.write']) || (m.role == 'branch_manager' && m.permissions.hasAll(['repair.read','repair.write']))))
+            || (mode == 'own' && ('finance.read' in m.permissions || ('finance.write' in m.permissions && (resource == null || resource.data.actor == request.auth.uid))))
+          )));
+      }
+      function rfinCharge(id) {
+        return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/repairCharges/$(id);
+      }
+      function rfinBalance(id) {
+        return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/repairPaymentBalances/$(id);
+      }
+      function rfinIntent(id) {
+        return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/repairPaymentIntents/$(id);
+      }
+      function rfinReceipt(id) {
+        return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/repairPaymentReceipts/$(id);
+      }
+      function rfinChargeValid(id,d) {
+        let l = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/repairLifecycles/$(id)).data;
+        let q = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/repairLifecycleQuotes/$(d.quoteId)).data;
+        let a = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/portalUsers/$(q.customerUid)/quoteResponses/$(d.quoteId)).data;
+        return refId(d.quoteId) && l.state in ['ready','delivered'] && l.quoteId == d.quoteId && q.intakeId == id
+          && a.decision == 'accept' && a.at >= q.issuedAt && a.at <= q.expiresAt
+          && d.amount == q.totalMills && sparkMoney(d.amount)
+          && d == {'quoteId':d.quoteId,'amount':d.amount,'actor':request.auth.uid,'at':request.time};
+      }
+      function rfinPaid(id) {
+        return exists(rfinBalance(id)) ? get(rfinBalance(id)).data.paid : 0;
+      }
+      function rfinRoom(d) {
+        return sparkMoney(d.amount) && d.amount > 0
+          && rfinPaid(d.intakeId) + d.amount <= get(rfinCharge(d.intakeId)).data.amount;
+      }
+      function rfinPost(id,d) {
+        let i = get(rfinIntent(id)).data;
+        let t = getAfter(rfinBalance(i.intakeId)).data;
+        return i.status == 'approved' && i.actor == request.auth.uid && i.decidedBy != i.actor
+          && d == {'intakeId':i.intakeId,'amount':i.amount,'method':i.method,'actor':i.actor,'approvedBy':i.decidedBy,'at':request.time}
+          && rfinRoom(i) && t.paid == rfinPaid(i.intakeId)+i.amount && t.lastId == id && t.at == request.time;
+      }
+      function rfinAdvance(id,old,d) {
+        let p = rfinReceipt(d.lastId);
+        let r = getAfter(p).data;
+        return refId(d.lastId) && !exists(p) && r.intakeId == id && r.actor == request.auth.uid && r.at == request.time
+          && d == {'paid':old+r.amount,'lastId':d.lastId,'at':request.time};
+      }
+      match /repairCharges/{id} {
+        allow get: if rfinAccess('charge');
+        allow list: if rfinAccess('read');
+        allow create: if rfinAccess('lead') && refId(id) && rfinChargeValid(id,request.resource.data);
+      }
+      match /repairPaymentIntents/{id} {
+        allow get: if rfinAccess('own');
+        allow list: if rfinAccess('own');
+        allow create: if rfinAccess('write') && refId(id)
+          && request.resource.data.keys().hasOnly(['intakeId','amount','method','reason','actor','at','status','decidedBy','decidedAt','decisionReason'])
+          && opened(request.resource.data) && refId(request.resource.data.intakeId)
+          && request.resource.data.method in ['cash','card','cliq'] && rfinRoom(request.resource.data);
+        allow update: if (rfinAccess('review') && resource.data.actor != request.auth.uid
+          && decided(resource.data,request.resource.data,['approved','rejected']))
+          || (rfinAccess('write') && resource.data.actor == request.auth.uid && decided(resource.data,request.resource.data,['cancelled']));
+      }
+      match /repairPaymentReceipts/{id} {
+        allow get: if rfinAccess('own');
+        allow list: if rfinAccess('own');
+        allow create: if rfinAccess('write') && refId(id) && rfinPost(id,request.resource.data);
+      }
+      match /repairPaymentBalances/{id} {
+        allow get: if rfinAccess('finance');
+        allow list: if rfinAccess('read');
+        allow create: if rfinAccess('write') && refId(id) && rfinAdvance(id,0,request.resource.data);
+        allow update: if rfinAccess('write') && refId(id) && rfinAdvance(id,resource.data.paid,request.resource.data);
       }
     }
     match /{document=**} { allow read, write: if false; }

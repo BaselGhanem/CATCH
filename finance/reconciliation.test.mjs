@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {reconcileAmounts,tenderEvidence,fingerprint,sameEvidence,signedFils} from './reconciliation-model.mjs';
 assert.equal(signedFils('-0.125'),-125);assert.throws(()=>signedFils('12.9999'));
 assert.deepEqual(reconcileAmounts(1000,1450,700,200),{open:1000,close:1450,inflow:700,outflow:200,expected:1500,variance:-50});
-const report={issues:[],summary:{expenses:0,collected:0,supplierPaid:0,refundPaid:0,transferred:150,payrollPaid:0},entries:[{source:'TRANSFER/b',date:'2026-11-01',rows:[{account:'bank',debit:100}]},{source:'TRANSFER/a',date:'2026-11-01',rows:[{account:'bank',credit:50}]}]};
+const report={issues:[],summary:{expenses:0,collected:0,supplierPaid:0,refundPaid:0,transferred:150,payrollPaid:0,repairCollected:0},entries:[{source:'TRANSFER/b',date:'2026-11-01',rows:[{account:'bank',debit:100}]},{source:'TRANSFER/a',date:'2026-11-01',rows:[{account:'bank',credit:50}]}]};
 const e=tenderEvidence(report,'bank'),hash=await fingerprint(e,'b','2026-11-01','2026-11-30','bank');
 assert.equal(e.count,2);assert.equal(e.inflow,100);assert.equal(e.outflow,50);
 assert.equal(await fingerprint(tenderEvidence({...report,entries:[...report.entries].reverse()},'bank'),'b','2026-11-01','2026-11-30','bank'),hash);
