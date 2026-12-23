@@ -546,6 +546,13 @@ service cloud.firestore {
           && d.mobile.matches('^[0-9+() -]+$') && d.archived is bool
           && d.updatedBy == request.auth.uid && d.updatedAt == request.time;
       }
+      // Supplier directory: operational purchasing writers only, separate from customer identities.
+      match /{branchId}/suppliers/{id} {
+        allow create: if flowInBranch(branchId) && cap('purchase.read') && cap('purchase.write') && cap('cost.read') && refId(id)
+          && crmContact(request.resource.data) && !('wholesale' in request.resource.data)
+          && request.resource.data.createdBy == request.auth.uid && request.resource.data.createdAt == request.time
+          && request.resource.data.archived == false;
+      }
       match /{branchId}/crmContacts/{id} {
         allow get, list: if flowInBranch(branchId) && cap('customer.read');
         allow create: if flowInBranch(branchId) && cap('customer.write') && refId(id)
@@ -590,8 +597,14 @@ service cloud.firestore {
       }
     }
     match /erp/catchmobile/branches/{branchId}/repairIntakes/{id} {
-      allow get, list: if flowInBranch(branchId) && cap('repair.read');
-      allow create: if flowInBranch(branchId) && cap('repair.write') && refId(id)
+      function intakeAccess(permission) {
+        let m = me();
+        return signed() && activeBranch(branchId) && m.active == true
+          && (m.role == 'owner' || (m.branchIds is list && branchId in m.branchIds
+            && m.permissions is list && m.permissions.hasAll(['branch.read',permission])));
+      }
+      allow get, list: if intakeAccess('repair.read');
+      allow create: if intakeAccess('repair.write') && refId(id)
         && request.resource.data.keys().hasOnly(['customerRef','model','issue','state','actor','at'])
         && refId(request.resource.data.customerRef)
         && request.resource.data.model is string && request.resource.data.model.size() > 0 && request.resource.data.model.size() <= 100

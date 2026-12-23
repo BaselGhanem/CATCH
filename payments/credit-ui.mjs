@@ -1,3 +1,4 @@
+import {mountInlineMaster} from '../shared/inline-master.mjs?v=inline1';
 import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
@@ -11,7 +12,12 @@ const safe=s=>typeof s==='string'&&/^[A-Za-z0-9_.-]{1,128}$/.test(s)&&!['.','..'
 const branchOk=b=>/^[A-Za-z0-9_-]{1,40}$/.test(b)&&!b.startsWith('pos-test-');
 const jod=n=>(n/1000).toFixed(3)+' د.ا';
 const amount=k=>{const n=$(k).valueAsNumber;return Number.isFinite(n)&&n>=0&&Math.abs(n*1000-Math.round(n*1000))<1e-5?Math.round(n*1000):NaN;};
-let account=null,profile=null,quote=null,opened=null,busy=false,epoch=0;
+let account=null,profile=null,quote=null,opened=null,busy=false,epoch=0,branchPricing=null;
+ const masterContext=()=>({uid:account?.uid,branch:val('branch'),member:profile,pricing:branchPricing});
+ const masters=[
+  mountInlineMaster({db,field:$('customer'),kind:'customer',context:masterContext,isBusy:()=>busy,onSelect:x=>{$('customer-status').textContent=x.displayName;preview();}}),
+  mountInlineMaster({db,field:$('sku'),kind:'item',context:masterContext,isBusy:()=>busy,onSelect:x=>{if(x.stock?.qty===0)status('تم تعريف '+x.id+' برصيد صفر. يلزم استلام فعلي قبل البيع.');}})
+ ];const refreshMasters=()=>masters.forEach(m=>m.refresh());
 function displaySchedule(node,terms){node.replaceChildren(...terms.map((x,i)=>{const li=document.createElement('li');li.textContent=(i+1)+'. '+x.date+' | '+jod(x.amount);return li;}));}
 function customRows(){
  const custom=val('schedule-mode')==='custom',count=$('months').valueAsNumber;
@@ -63,10 +69,10 @@ async function work(fn){
 }
 $('login').onclick=()=>signInWithPopup(auth,google).catch(e=>status(e.message));$('logout').onclick=()=>signOut(auth);$('branch').oninput=reset;
 onAuthStateChanged(auth,async u=>{
- const g=++epoch;account=u;profile=null;reset();$('workspace').hidden=true;$('login').hidden=!!u;$('logout').hidden=!u;
+ const g=++epoch;account=u;profile=null;branchPricing=null;refreshMasters();reset();$('workspace').hidden=true;$('login').hidden=!!u;$('logout').hidden=!u;
  if(!u){status('سجل الدخول بحساب Google مصرح.');return;}
  try{const m=(await getDocFromServer(doc(db,'members',u.uid))).data();if(g!==epoch)return;if(m?.active!==true)throw Error('الحساب غير مفعل.');
-  if(SINGLE_BRANCH_MODE){const b=await verifyStoreBranch(db,doc,getDocFromServer,m);if(g!==epoch)return;bindStoreField($('branch'),b);}profile=m;$('workspace').hidden=false;status(SINGLE_BRANCH_MODE?'اختار الصنف او افتح طلب سابق.':'اختار الفرع والصنف او افتح طلب سابق.');
+  if(SINGLE_BRANCH_MODE){const b=await verifyStoreBranch(db,doc,getDocFromServer,m);if(g!==epoch)return;bindStoreField($('branch'),b);branchPricing=(await getDocFromServer(doc(db,'erp','catchmobile','branches',b))).data()?.pricing;if(g!==epoch)return;}profile=m;refreshMasters();$('workspace').hidden=false;status(SINGLE_BRANCH_MODE?'اختار الصنف او افتح طلب سابق.':'اختار الفرع والصنف او افتح طلب سابق.');
  }catch(e){if(g===epoch)status(e.message);}
 });
 $('quote').onsubmit=e=>{e.preventDefault();work(async current=>{

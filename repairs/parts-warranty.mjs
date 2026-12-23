@@ -1,7 +1,8 @@
+import {mountInlineMaster} from '../shared/inline-master.mjs?v=inline1';
 const $e=(tag,text)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;return n;};
 const validId=s=>/^[A-Za-z0-9_.-]{1,128}$/.test(s)&&s!=='.'&&s!=='..';
 const labels={pending:'قيد المراجعة',approved:'معتمد',rejected:'مرفوض',cancelled:'ملغى'};
-export async function mountRepairParts({container,fs,db,branch,intakeId,uid,write,lead,owner,isCurrent=()=>true}){
+export async function mountRepairParts({container,fs,db,branch,intakeId,uid,write,lead,owner,masterMember,pricing,isCurrent=()=>true}){
  if(!/^[A-Za-z0-9_-]{1,40}$/.test(branch)||!validId(intakeId))throw Error('المرجع غير صالح.');
  const root=['erp','catchmobile','branches',branch], col=k=>fs.collection(db,...root,k), doc=(k,id)=>fs.doc(col(k),id);
  const status=$e('p','جاري التحميل...'), body=$e('div');status.setAttribute('role','status');
@@ -24,6 +25,7 @@ export async function mountRepairParts({container,fs,db,branch,intakeId,uid,writ
    for(const [name,,max] of fields)if(!values[name]||values[name].length>max)throw Error('راجع البيانات.');
    return onSubmit(values);
   });};parent.append(f);
+  if(f.elements.sku&&masterMember)mountInlineMaster({db,field:f.elements.sku,kind:'item',context:()=>current()?{uid,branch,member:masterMember,pricing}:null,isBusy:()=>busy});
  }
  function asInt(s,min,max){const n=Number(s);if(!/^\d+$/.test(s)||n<min||n>max||!Number.isSafeInteger(n))throw Error('الرقم المدخل غير صالح.');return n;}
  function reason(parent,record,choices){

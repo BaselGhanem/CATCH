@@ -1,6 +1,7 @@
+import {mountInlineMaster} from '../shared/inline-master.mjs?v=inline1';
 import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {mountRepairCharge} from './charge.mjs?v=20261223-3';
-import {mountRepairParts} from './parts-warranty.mjs';
+import {mountRepairParts} from './parts-warranty.mjs?v=inline-master1';
 import {mountTechnician,mountTechnicianReport} from './technician.mjs';
 import {mountLifecycle} from './lifecycle.mjs';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
@@ -15,6 +16,7 @@ const statuses={pending:'قيد المراجعة',approved:'معتمد للمر�
 const date=new Intl.DateTimeFormat('ar-JO',{dateStyle:'short',timeStyle:'short',timeZone:'Asia/Amman'});
 const time=x=>x?.toDate ? date.format(x.toDate()) : '';
 let account=null,member=null,ctx=null,busy=false;
+ const master=mountInlineMaster({db,field:$('intake').elements.customerRef,kind:'customer',context:()=>ctx?{uid:ctx.uid,branch:ctx.branch,member:ctx.masterMember,pricing:ctx.pricing}:null,isBusy:()=>busy});
 const pending=new Map();
 function status(s,error=false){$('notice').textContent=s;$('notice').dataset.error=String(error);}
 function ref(v){if(!/^[a-zA-Z0-9_.-]{1,128}$/.test(v)||v==='.'||v==='..')throw Error('المرجع غير صالح.');return v;}
@@ -55,7 +57,7 @@ async function fetchIntakes(c,id=''){
   mountLifecycle({container:panel,fs,db,branch:c.branch,intakeId:x.id,uid:c.uid,write:c.write,lead:c.review,isCurrent:()=>ctx===c});
   const tech=el('div');r.append(tech);mountTechnician({container:tech,fs,db,branch:c.branch,intakeId:x.id,uid:c.uid,lead:c.review,owner:c.owner,isCurrent:()=>ctx===c});
   const parts=el('div');r.append(parts);
-  mountRepairParts({container:parts,fs,db,branch:c.branch,intakeId:x.id,uid:c.uid,write:c.write,lead:c.review,owner:c.owner,isCurrent:()=>ctx===c});
+  mountRepairParts({container:parts,fs,db,branch:c.branch,intakeId:x.id,uid:c.uid,write:c.write,lead:c.review,owner:c.owner,masterMember:c.masterMember,pricing:c.pricing,isCurrent:()=>ctx===c});
   if(c.review&&c.write){
    const billing=el('div');r.append(billing);mountRepairCharge({container:billing,fs,db,branch:c.branch,intakeId:x.id,uid:c.uid,isCurrent:()=>ctx===c});
    const quote=el('form');
@@ -110,14 +112,14 @@ for(const [code,label] of Object.entries(kinds)){ $('kind').append(new Option(la
 $('login').onclick=()=>signInWithPopup(auth,provider).catch(e=>status(errorMessage(e),true));
 $('logout').onclick=()=>work(()=>signOut(auth));
 onAuthStateChanged(auth,async user=>{
- account=user;member=null;ctx=null;$('workspace').hidden=true;$('branch-form').hidden=true;
+ account=user;member=null;ctx=null;master.refresh();$('workspace').hidden=true;$('branch-form').hidden=true;
  $('login').hidden=!!user;$('logout').hidden=!user;
  if(!user){pending.clear();status('سجل الدخول بحساب الفريق عبر Google.');return;}
  try{
   const s=await fs.getDocFromServer(fs.doc(db,'members',user.uid));if(auth.currentUser?.uid!==user.uid)return;
   const d=s.data(),owner=d?.role==='owner',grants=Array.isArray(d?.permissions)?d.permissions:[];
   if(d?.active!==true||!owner&&!(grants.includes('branch.read')&&grants.includes('repair.read')))throw Error('لا توجد صلاحية لقراءة الصيانة لهذا الحساب.');
-  member={owner,role:d.role,write:owner||grants.includes('repair.write'),review:owner||d.role==='branch_manager'&&grants.includes('repair.write'),branches:Array.isArray(d.branchIds)?d.branchIds:[]};
+  member={raw:d,owner,role:d.role,write:owner||grants.includes('repair.write'),review:owner||d.role==='branch_manager'&&grants.includes('repair.write'),branches:Array.isArray(d.branchIds)?d.branchIds:[]};
   const field=$('branch-form').elements.branch;field.value=member.owner?'':member.branches[0]??'';
   $('assigned').textContent=owner?'ادخل رمز فرع فعال.':'الفروع: '+member.branches.join('، ');
   if(SINGLE_BRANCH_MODE){const b=await verifyStoreBranch(db,fs.doc,fs.getDocFromServer,d);if(auth.currentUser?.uid!==user.uid)return;bindStoreField(field,b);$('branch-form').requestSubmit();}else{$('branch-form').hidden=false;status('اختر الفرع.');}
@@ -128,7 +130,7 @@ $('branch-form').onsubmit=e=>{e.preventDefault();work(async()=>{
  if(!profile||!uid||!/^[a-zA-Z0-9_-]{1,40}$/.test(branch)||!profile.owner&&!profile.branches.includes(branch))throw Error('اختر فرعا مصرحا.');
  const snap=await fs.getDocFromServer(fs.doc(db,'erp','catchmobile','branches',branch));if(auth.currentUser?.uid!==uid)return;
  if(!snap.exists()||snap.data().active!==true)throw Error('الفرع غير فعال.');
- ctx={uid,branch,role:profile.role,write:profile.write,review:profile.review,owner:profile.owner};$('workspace').hidden=false;
+ ctx={uid,branch,masterMember:profile.raw,pricing:snap.data().pricing,role:profile.role,write:profile.write,review:profile.review,owner:profile.owner};master.refresh();$('workspace').hidden=false;
  $('branch-label').textContent=snap.data().name||branch;$('branch-label').hidden=SINGLE_BRANCH_MODE;$('intake').reset();$('request').reset();
  $('intake').hidden=!ctx.write;$('intake-readonly').hidden=ctx.write;$('request').hidden=!ctx.write;
  $('scope').value='mine';$('scope').options[1].hidden=!ctx.review;

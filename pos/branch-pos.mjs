@@ -1,3 +1,4 @@
+import {mountInlineMaster} from '../shared/inline-master.mjs?v=inline1';
 import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {postSparkBranchSale} from './branch-spark-store.mjs?v=pricing4';
 import {allocateInvoiceDiscount,quoteBasket,quoteLines} from './quote-model.mjs?v=pricing4';
@@ -10,7 +11,16 @@ const provider=new GoogleAuthProvider();provider.setCustomParameters({prompt:'se
 const $=id=>document.getElementById(id), e=(tag,txt)=>{const n=document.createElement(tag);if(txt!=null)n.textContent=txt;return n;};
 const methods=['cash','card','cliq'],money=n=>(n/1000).toFixed(3)+' د.ا';
 let account=null,profile=null,branch=null,state=[],cart=new Map(),generation=0,pending=null,busy=false,online=false,newRules=false,quoteSelected=null,wholesaleCustomers=[],wholesaleRates=new Map(),wholesaleReady=false,lastQuoteMode=null;
-const status=t=>$('status').textContent=t;
+const masterContext=()=>({uid:account?.uid,branch:branch?.id,member:profile,pricing:branch?.pricing});
+ function adoptItem(x){
+  if(x.stock&&x.price&&!state.some(p=>p.id===x.id)){state.push({id:x.id,sku:x.sku,barcode:x.barcode,name:x.name,qty:x.stock.qty,costVersion:x.stock.costVersion,trackSerial:false,price:x.price.sellFils,taxBps:x.price.taxBps});state.sort((a,b)=>a.name.localeCompare(b.name,'ar'));}
+ }
+ const masters=[
+  mountInlineMaster({db,field:$('search'),kind:'item',context:masterContext,isBusy:()=>busy,search:false,onSelect:x=>{adoptItem(x);renderProducts();status('تم تعريف '+x.id+' برصيد صفر؛ يلزم استلام فعلي قبل البيع.');}}),
+  mountInlineMaster({db,field:$('quote-customer'),kind:'customer',context:masterContext,wholesaleOnly:true,visible:()=>!$('quote-customer-field').hidden,isBusy:()=>busy,onSelect:x=>{if(!wholesaleCustomers.some(c=>c.id===x.id))wholesaleCustomers.push(x);}}),
+  mountInlineMaster({db,field:$('wp-sku'),kind:'item',context:masterContext,isBusy:()=>busy,search:false,onSelect:x=>{adoptItem(x);wpEditor();}})
+ ];const refreshMasters=()=>masters.forEach(m=>m.refresh());
+ const status=t=>$('status').textContent=t;
 const root=['erp','catchmobile'],col=(...p)=>collection(db,...root,...p),ref=(...p)=>doc(db,...root,...p);
 const goodBranch=s=>/^[A-Za-z0-9_-]{1,40}$/.test(s)&&s!=='.'&&s!=='..'&&!s.startsWith('pos-test-');
 const postingMember=()=>profile?.role==='owner'||(profile?.role==='cashier'&&['branch.read','inventory.read','sales.write','finance.write'].every(k=>profile.permissions?.includes(k)));
@@ -100,7 +110,7 @@ function renderBasket(){
 }
 async function loadBranch(id){
  if(!goodBranch(id)||!account||!profile)return;
- const g=++generation;branch=null;pending=null;quoteSelected=null;state=[];cart=new Map();wholesaleRates=new Map();wholesaleReady=false;lastQuoteMode=null;for(const k of methods)$(k).value='0';$('workspace').hidden=true;$('receipts').replaceChildren();status('جاري تحميل بيانات المخزون الفعلي…');
+ const g=++generation;branch=null;refreshMasters();pending=null;quoteSelected=null;state=[];cart=new Map();wholesaleRates=new Map();wholesaleReady=false;lastQuoteMode=null;for(const k of methods)$(k).value='0';$('workspace').hidden=true;$('receipts').replaceChildren();status('جاري تحميل بيانات المخزون الفعلي…');
  try{
   const b=await getDocFromServer(ref('branches',id));if(!b.exists()||b.data().active!==true)throw Error('الفرع غير متاح.');
   const [inv,catalog,pricing,ready,bundleReady]=await Promise.all([
@@ -112,7 +122,7 @@ async function loadBranch(id){
   state=inv.flatMap(i=>{const p=products.get(i.productId),r=prices.get(i.productId);if(!p||p.active===false||!Number.isSafeInteger(i.qty))return [];
    return [{id:i.productId,sku:p.sku,barcode:p.barcode,name:p.name??i.productId,qty:i.qty,costVersion:i.costVersion,trackSerial:p.trackSerial===true,
      price:r?.active===false?null:(Number.isSafeInteger(r?.sellFils)&&r.sellFils>=0&&r.sellFils<=1e9?r.sellFils:null),taxBps:Number.isSafeInteger(r?.taxBps)&&(r?.taxBps)>=0&&(r?.taxBps)<=10000?(r?.taxBps):null}];});
-  state.sort((a,b)=>a.name.localeCompare(b.name,'ar'));branch={id,name:b.data().name||id,pricing:b.data().pricing};online=ready;newRules=bundleReady;
+  state.sort((a,b)=>a.name.localeCompare(b.name,'ar'));branch={id,name:b.data().name||id,pricing:b.data().pricing};online=ready;newRules=bundleReady;refreshMasters();
   try{pending=JSON.parse(localStorage.getItem(key())||'null');}catch{throw Error('تعذر استعادة معرف فاتورة سابقة؛ راجع البيانات قبل تسجيل فاتورة جديدة.');}$('workspace').hidden=false;$('load-receipts').disabled=!(profile.role==='owner'||profile.permissions?.includes('sales.read'));status('مخزون فرع '+(b.data().name||id));renderProducts();renderBasket();await setupQuotes(g);
  }catch(x){if(generation===g)status(x.code==='permission-denied'?'حسابك ما عنده صلاحية مخزون هالفرع.':x.message);}
 }
@@ -183,7 +193,7 @@ function cartQuoteLines(){
 }
 function quoteForm(){
  const mode=$('quote-kind').value,wholesale=mode==='wholesale';
- $('quote-customer-field').hidden=!wholesale;$('quote-customer').required=wholesale;
+ $('quote-customer-field').hidden=!wholesale;$('quote-customer').required=wholesale;refreshMasters();
  $('invoice-discount-field').hidden=mode!=='invoice';$('invoice-discount').required=mode==='invoice';
  renderQuoteDraft();
 }
@@ -410,7 +420,7 @@ $('checkout').onsubmit=async x=>{
 $('login').onclick=()=>signInWithPopup(auth,provider).catch(x=>status(x.message));
 $('logout').onclick=()=>{if(!busy)signOut(auth);};
 onAuthStateChanged(auth,async u=>{
- const g=++generation;account=u;branch=null;profile=null;pending=null;$('receipts').replaceChildren();if($('receipt-dialog').open)$('receipt-dialog').close();$('receipt-sheet').replaceChildren();$('workspace').hidden=true;$('branch-form').hidden=true;$('login').hidden=!!u;$('logout').hidden=!u;
+ const g=++generation;account=u;branch=null;profile=null;refreshMasters();pending=null;$('receipts').replaceChildren();if($('receipt-dialog').open)$('receipt-dialog').close();$('receipt-sheet').replaceChildren();$('workspace').hidden=true;$('branch-form').hidden=true;$('login').hidden=!!u;$('logout').hidden=!u;
  if(!u){status('سجل الدخول بحساب Google مصرح.');return;}
  try{
   const m=(await getDocFromServer(doc(db,'members',u.uid))).data();if(g!==generation)return;profile=m;

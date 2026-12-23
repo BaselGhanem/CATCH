@@ -1,0 +1,57 @@
+import {before,after,test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {initializeTestEnvironment,assertSucceeds,assertFails} from '@firebase/rules-unit-testing';
+import * as sdk from 'firebase/firestore';
+import {masterAccess,partyFields,itemFields,createParty,createItem} from '../shared/inline-master-store.mjs';
+import {openReceiving} from '../procurement/receiving.mjs';
+let env;const root=['erp','catchmobile','branches'],branch='main';
+const profile=(role,permissions,branchIds=[branch])=>({role,permissions,branchIds,active:true});
+const profiles={owner:profile('owner',[]),cashier:profile('cashier',['branch.read','inventory.read','sales.write','finance.write','customer.read','customer.write']),purchaser:profile('purchasing_officer',['branch.read','purchase.read','purchase.write','cost.read','inventory.read']),repairer:profile('technician',['branch.read','repair.read','repair.write','customer.read','customer.write']),reader:profile('auditor',['branch.read','purchase.read','customer.read','cost.read']),foreign:profile('purchasing_officer',['branch.read','purchase.read','purchase.write','cost.read'],['other'])};
+const db=uid=>env.authenticatedContext(uid,{firebase:{sign_in_provider:'google.com'}}).firestore();
+const ctx=uid=>({uid,branch,member:profiles[uid],pricing:'independent'});
+const at=(d,...p)=>sdk.doc(d,...root,branch,...p);
+const sample={displayName:'جهة اختبار',mobile:'٠٧٩١٢٣٤٥٦٧'};
+before(async()=>{env=await initializeTestEnvironment({projectId:'demo-catch-inline-master',firestore:{rules:readFileSync(new URL('../firestore.publish.rules',import.meta.url),'utf8')}});await env.withSecurityRulesDisabled(async c=>{
+ const d=c.firestore(),batch=sdk.writeBatch(d);for(const [u,m] of Object.entries(profiles))batch.set(sdk.doc(d,'members',u),m);
+ batch.set(at(d),{active:true,pricing:'independent'});
+ batch.set(at(d,'catalog','EXISTING'),{productId:'EXISTING',sku:'EXISTING',name:'Existing',trackSerial:false,active:true});
+ batch.set(at(d,'inventory','EXISTING'),{productId:'EXISTING',qty:5,costVersion:'EXISTING'});
+ batch.set(at(d,'priceLists','EXISTING'),{productId:'EXISTING',sellFils:2000,taxBps:0,active:true});
+ batch.set(at(d,'costVersions','EXISTING'),{productId:'EXISTING',costFils:1000});
+ await batch.commit();
+});});after(async()=>env?.cleanup());
+const party=(uid,kind,id,values=sample,wholesaleOnly=false)=>createParty({db:db(uid),sdk,context:ctx(uid),kind,id,values,wholesaleOnly});
+test('customer created by authorized cashier and used by live credit request; wholesale limited to owner',async()=>{
+ const c=await party('cashier','customer','new-customer');assert.equal(c.mobile,'0791234567');assert.equal(c.id,'new-customer');
+ assert.equal((await party('cashier','customer','new-customer')).id,c.id);await assert.rejects(party('cashier','customer','new-customer',{...sample,displayName:'Different'}));
+ await assert.rejects(party('cashier','customer','fake-wholesale',{...sample,wholesale:true},true));
+ const d=db('cashier'),id='credit-new',atTime=sdk.serverTimestamp(),batch=sdk.writeBatch(d);
+ batch.set(at(d,'creditIntents',id),{customerId:c.id,sku:'EXISTING',qty:1,unitPrice:2000,taxBps:0,cash:500,card:0,cliq:0,principal:1500,months:3,firstDue:sdk.Timestamp.fromMillis(Date.now()+86400000),actor:'cashier',at:atTime});
+ batch.set(at(d,'operationRequests',id),{kind:'installment_plan',reference:id,reason:'Synthetic inline',actor:'cashier',at:atTime,status:'pending',decidedBy:null,decidedAt:null,decisionReason:null});await assertSucceeds(batch.commit());
+ const wholesale=await party('owner','customer','new-wholesale',{...sample,wholesale:true},true);assert.equal(wholesale.wholesale,true);
+ await assertFails(sdk.updateDoc(at(d,'crmContacts',c.id),{wholesale:true,updatedBy:'cashier',updatedAt:sdk.serverTimestamp()}));
+});
+test('supplier created by purchasing writer, actual zero-stock opening item and operational order; deny unauthorized writes',async()=>{
+ const supplier=await party('purchaser','supplier','new-supplier');assert.equal(supplier.archived,false);
+ await assert.rejects(party('reader','supplier','denied'));await assert.rejects(party('foreign','supplier','denied'));
+ const raw={...partyFields(sample,'supplier',false),createdBy:'reader',updatedBy:'reader',createdAt:sdk.serverTimestamp(),updatedAt:sdk.serverTimestamp()};
+ await assertFails(sdk.setDoc(at(db('reader'),'suppliers','bad'),raw));
+ await assertFails(sdk.updateDoc(at(db('purchaser'),'suppliers',supplier.id),{displayName:'Tamper'}));
+ const item=await createItem({db:db('owner'),sdk,context:ctx('owner'),values:{sku:'new-sku',name:'New SKU',barcode:'',price:'2.500',cost:'1.000',tax:'16'}});
+ assert.equal(item.id,'NEW-SKU');assert.equal(item.stock.qty,0);assert.equal(item.price.sellFils,2500);
+ const api=openReceiving({db:db('purchaser'),sdk,branch,uid:'purchaser'});
+ const order=await api.order({sku:item.id,supplierId:supplier.id,quantity:4,reason:'Actual procurement'});const saved=(await sdk.getDocFromServer(at(db('purchaser'),'procOrderLines',order))).data();
+ assert.equal(saved.supplierId,supplier.id);assert.equal(saved.sku,item.id);assert.equal(saved.quantity,4);
+ assert.equal((await sdk.getDocFromServer(at(db('owner'),'inventory',item.id))).data().qty,0);
+ await assert.rejects(createItem({db:db('purchaser'),sdk,context:ctx('purchaser'),values:{sku:'x'}}));
+ await assert.rejects(createItem({db:db('owner'),sdk,context:{...ctx('owner'),pricing:'central'},values:{sku:'x'}}));
+ await assert.rejects(createItem({db:db('owner'),sdk,context:ctx('owner'),values:{sku:'NEW-SKU',name:'Other',barcode:'',price:'2.500',cost:'1.000',tax:'16'}}));
+});
+test('repair customer selected by authorized repair user and intake preserved with actual model/issue',async()=>{
+ const customer=await party('repairer','customer','repair-customer');const d=db('repairer');
+ await assertSucceeds(sdk.setDoc(at(d,'repairIntakes','repair-intake'),{customerRef:customer.id,model:'Existing model',issue:'Existing issue',state:'received',actor:'repairer',at:sdk.serverTimestamp()}));
+ const actual=(await sdk.getDocFromServer(at(d,'repairIntakes','repair-intake'))).data();
+ assert.equal(actual.customerRef,customer.id);assert.equal(actual.model,'Existing model');assert.equal(actual.issue,'Existing issue');
+ assert.equal(masterAccess(ctx('reader'),'customer').create,false);assert.throws(()=>itemFields({sku:'x',name:'x',price:'1',cost:'2',tax:'0'}));
+});

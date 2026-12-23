@@ -1,3 +1,4 @@
+import {mountInlineMaster} from '../shared/inline-master.mjs?v=inline1';
 import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
@@ -15,6 +16,11 @@ const root=b=>['erp','catchmobile','branches',b];
 const ref=(c,k,i)=>doc(db,...root(c.branch),k,i);
 const coll=(c,k)=>collection(db,...root(c.branch),k);
 let current=null,busy=false;
+ const masters=[
+  mountInlineMaster({db,field:$('supplier'),kind:'supplier',context:()=>current,isBusy:()=>busy}),
+  mountInlineMaster({db,field:$('new-line').elements.supplierId,kind:'supplier',context:()=>current,isBusy:()=>busy}),
+  mountInlineMaster({db,field:$('new-line').elements.sku,kind:'item',context:()=>current,isBusy:()=>busy})
+ ];const refreshMasters=()=>masters.forEach(m=>m.refresh());
 const owner=c=>c.member.role==='owner';
 const can=(c,k)=>owner(c)||(c.member.permissions??[]).includes(k);
 const makeDraft=c=>can(c,'purchase.write')&&can(c,'cost.read');
@@ -103,14 +109,14 @@ async function render(c){
 }
 $('login').onclick=()=>signInWithPopup(auth,new GoogleAuthProvider()).catch(e=>hint(e.message));
 $('logout').onclick=()=>work(()=>signOut(auth));
-onAuthStateChanged(auth,async u=>{current=null;$('workspace').hidden=true;$('scope').hidden=true;$('login').hidden=!!u;$('logout').hidden=!u;if(!u){hint('سجل الدخول.');return;}if(!SINGLE_BRANCH_MODE){$('scope').hidden=false;hint('افتح فرعا مصرحا لك.');return;}try{const m=(await getDocFromServer(doc(db,'members',u.uid))).data();const b=await verifyStoreBranch(db,doc,getDocFromServer,m);if(auth.currentUser?.uid!==u.uid)return;bindStoreField($('branch'),b);$('scope').requestSubmit();}catch(e){if(auth.currentUser?.uid===u.uid)hint(e.message);}});
+onAuthStateChanged(auth,async u=>{current=null;refreshMasters();$('workspace').hidden=true;$('scope').hidden=true;$('login').hidden=!!u;$('logout').hidden=!u;if(!u){hint('سجل الدخول.');return;}if(!SINGLE_BRANCH_MODE){$('scope').hidden=false;hint('افتح فرعا مصرحا لك.');return;}try{const m=(await getDocFromServer(doc(db,'members',u.uid))).data();const b=await verifyStoreBranch(db,doc,getDocFromServer,m);if(auth.currentUser?.uid!==u.uid)return;bindStoreField($('branch'),b);$('scope').requestSubmit();}catch(e){if(auth.currentUser?.uid===u.uid)hint(e.message);}});
 $('scope').onsubmit=e=>{e.preventDefault();work(async()=>{
  const uid=auth.currentUser?.uid,branch=$('branch').value.trim();if(!uid||!/^[A-Za-z0-9_-]{1,40}$/.test(branch))throw Error('رمز الفرع غير صالح.');
  const [m,b]=await Promise.all([getDocFromServer(doc(db,'members',uid)),getDocFromServer(doc(db,...root(branch)))]);
- const c={uid,branch,member:m.data()??{}};
+ const c={uid,branch,member:m.data()??{},pricing:b.data()?.pricing};
  if(c.member.active!==true||b.data()?.active!==true||!can(c,'branch.read')||(!owner(c)&&!c.member.branchIds?.includes(branch)))throw Error('الفرع غير متاح لهذا الحساب.');
  if(auth.currentUser?.uid!==uid)return;
- current=c;$('current').textContent=b.data()?.name||branch;$('workspace').hidden=false;
+ current=c;refreshMasters();$('current').textContent=b.data()?.name||branch;$('workspace').hidden=false;
  await render(c);hint(SINGLE_BRANCH_MODE?'تم فتح المشتريات.':'تم فتح الفرع.');
 });};
 $('refresh').onclick=()=>work(async()=>{if(current)await render(current);});

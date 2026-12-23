@@ -1,3 +1,4 @@
+import {mountInlineMaster} from '../shared/inline-master.mjs?v=inline1';
 import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
@@ -18,6 +19,8 @@ const statuses={pending:'بانتظار الاعتماد',posted:'معتمد - �
 const make=(tag,text,cls)=>{const e=document.createElement(tag);e.textContent=text??'';if(cls)e.className=cls;return e;};
 const tell=(t,error=false)=>{$('status').textContent=t;$('status').dataset.error=String(error)};
 let user=null,member=null,watch=null,epoch=0,generation=0,busy=false,stocks=new Map(),catalog=new Map(),counts=[],movementRows=[],pendingRows=[],selectedDecision=null,loading=false,readComplete=false;
+let branchPrices=new Map();
+const master=mountInlineMaster({db,field:$('sku'),kind:'item',context:()=>({uid:user?.uid,branch:$('branch').value,member,pricing:branchPrices.get($('branch').value)}),isBusy:()=>busy||loading,search:false,onSelect:x=>{if(x.stock){stocks.set(x.id,x.stock);catalog.set(x.id,x);$('search').value='';chooseItems();$('sku').value=x.id;showStock();updateButtons();}}});
 const writable=b=>can(member,'branch.read',b)&&can(member,'inventory.read',b)&&can(member,'inventory.write',b);
 const reviewer=b=>writable(b)&&['owner','branch_manager'].includes(member?.role);
 const current=t=>t.user===user?.uid&&t.epoch===epoch&&t.generation===generation&&t.branch===$('branch').value&&!!member;
@@ -25,7 +28,7 @@ const token=()=>({user:user?.uid,epoch,generation,branch:$('branch').value});
 const permission=e=>e?.code==='permission-denied'?'العملية غير مسموحة. تحقق من الصلاحيات والقواعد وحالة الفرع.':e?.message||'تعذر اكمال العملية.';
 function resetForm(){ $('count-form').reset();$('sku').replaceChildren(new Option('اختر الصنف',''));$('before').value='';$('difference').textContent='اكتب العدد الفعلي لتظهر نتيجة الفرق.';$('difference').removeAttribute('data-tone');}
 function clear(){++generation;stocks.clear();catalog.clear();counts=[];pendingRows=[];movementRows=[];selectedDecision=null;readComplete=false;loading=false;resetForm();if($('decision').open)$('decision').close();$('requests').replaceChildren();$('movements').replaceChildren();for(const id of ['eligible','pending','posted'])$(id).textContent='—';$('count-panel').hidden=true;}
-function lock(){member=null;clear();$('work').hidden=true;$('branch').replaceChildren();}
+function lock(){member=null;master.refresh();clear();$('work').hidden=true;$('branch').replaceChildren();}
 function updateButtons(){
  $('branch').disabled=busy||loading;$('refresh').disabled=busy||loading;
  $('submit').disabled=busy||loading||!readComplete||!writable($('branch').value)||!$('sku').value;
@@ -105,7 +108,7 @@ async function run(fn){
  finally{busy=false;updateButtons();}
 }
 $('search').oninput=chooseItems;$('sku').onchange=()=>{$('counted').value='';showStock();updateButtons()};$('counted').oninput=showStock;
-$('branch').onchange=load;$('refresh').onclick=load;$('login').onclick=()=>signInWithPopup(auth,provider).catch(e=>tell(permission(e),true));$('logout').onclick=()=>signOut(auth);
+$('branch').onchange=()=>{master.refresh();load();};$('refresh').onclick=load;$('login').onclick=()=>signInWithPopup(auth,provider).catch(e=>tell(permission(e),true));$('logout').onclick=()=>signOut(auth);
 $('count-form').onsubmit=e=>{
  e.preventDefault();run(async t=>{
   if(!writable(t.branch))throw Error('لا توجد صلاحية تسجيل الجرد.');
@@ -164,11 +167,11 @@ onAuthStateChanged(auth,u=>{
    const rows=SINGLE_BRANCH_MODE?[await getDocFromServer(B(STORE_BRANCH_ID)).then(d=>({id:d.id,data:d.data()}))]:profile.role==='owner'?await read(query(collection(db,...root,'branches'),limit(301))):await Promise.all([...new Set(profile.branchIds||[])].filter(real).map(async b=>{const d=await getDocFromServer(B(b));return {id:b,data:d.data()}}));
    if(turn!==epoch||gen!==generation)return;
    if(rows.length>300)throw Error('عدد الفروع يتجاوز حد القراءة.');
-   member=profile;const branches=visibleStoreRows(rows.filter(r=>real(r.id)&&r.data?.active===true&&can(profile,'branch.read',r.id)&&can(profile,'inventory.read',r.id)));
+   member=profile;branchPrices=new Map(rows.map(r=>[r.id,r.data?.pricing]));const branches=visibleStoreRows(rows.filter(r=>real(r.id)&&r.data?.active===true&&can(profile,'branch.read',r.id)&&can(profile,'inventory.read',r.id)));
    $('branch').replaceChildren(...branches.map(r=>new Option((r.data.name||r.id)+' | '+r.id,r.id)));
    if(branches.some(r=>r.id===previous))$('branch').value=previous;
    if(!branches.length){tell('لا توجد فروع فعالة ضمن صلاحيات الحساب.');return;}
-   if(SINGLE_BRANCH_MODE)bindStoreField($('branch'));$('work').hidden=false;await load();
+   if(SINGLE_BRANCH_MODE)bindStoreField($('branch'));master.refresh();$('work').hidden=false;await load();
   }catch(e){if(turn===epoch&&gen===generation){lock();tell(permission(e),true);}}
  },e=>{if(turn===epoch){lock();tell(permission(e),true);}});
 });

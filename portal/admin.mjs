@@ -1,3 +1,4 @@
+import {mountInlineMaster} from '../shared/inline-master.mjs?v=inline1';
 import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import qrcode from './vendor/qrcode.mjs';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
@@ -15,8 +16,9 @@ const doc=(c,k,id)=>fs.doc(db,...base(c),k,id);
 const projection=(c,k,id)=>fs.doc(db,...base(c),'portalUsers',c.uid,k,id);
 const access=c=>doc(c,'portalAccess',c.uid);
 let ctx=null,epoch=0,ownerUid=null,busy=false,verifiedContact=null,inspected=null,inspectedDocument=null;
-const current=c=>ctx===c&&auth.currentUser?.uid===ownerUid&&c.epoch===epoch;
-function wipe(){ctx=null;epoch++;verifiedContact=null;inspected=null;inspectedDocument=null;$('publish-document').reset();$('document-preview').textContent='';$('workspace').hidden=true;$('requests').replaceChildren();$('bind').reset();$('publish').reset();$('contact').textContent='';$('state').textContent='';$('qr-area').hidden=true;$('qr-code').replaceChildren();}
+const master=mountInlineMaster({db,field:$('bind').elements.customerRef,kind:'customer',context:()=>ctx&&ownerUid?{uid:ownerUid,branch:ctx.branch,member:{active:true,role:'owner'}}:null,isBusy:()=>busy,onSelect:()=>{$('bind').elements.customerRef.dispatchEvent(new Event('input'));}});
+ const current=c=>ctx===c&&auth.currentUser?.uid===ownerUid&&c.epoch===epoch;
+function wipe(){ctx=null;master.refresh();epoch++;verifiedContact=null;inspected=null;inspectedDocument=null;$('publish-document').reset();$('document-preview').textContent='';$('workspace').hidden=true;$('requests').replaceChildren();$('bind').reset();$('publish').reset();$('contact').textContent='';$('state').textContent='';$('qr-area').hidden=true;$('qr-code').replaceChildren();}
 async function work(c,fn){
  if(busy||!current(c))return;busy=true;
  try{await fn();}catch(e){if(current(c))status(e?.code==='permission-denied'?'الصلاحية غير متاحة. تحقق من الحساب والقواعد والفرع.':e?.message||'تعذر اتمام العملية.');}finally{busy=false;}
@@ -58,7 +60,7 @@ async function load(c){
   });};r.append(f);}box.append(r);
  }
 }
-$('lookup').onsubmit=e=>{e.preventDefault();if(busy||auth.currentUser?.uid!==ownerUid)return;const f=e.currentTarget,branch=f.elements.branch.value.trim(),uid=f.elements.uid.value.trim();if(!validBranch(branch)||!validReference(uid)){status('تحقق من رمز الفرع ومعرف الحساب.');return;}wipe();const c={branch,uid,epoch};ctx=c;work(c,()=>load(c));};
+$('lookup').onsubmit=e=>{e.preventDefault();if(busy||auth.currentUser?.uid!==ownerUid)return;const f=e.currentTarget,branch=f.elements.branch.value.trim(),uid=f.elements.uid.value.trim();if(!validBranch(branch)||!validReference(uid)){status('تحقق من رمز الفرع ومعرف الحساب.');return;}wipe();const c={branch,uid,epoch};ctx=c;master.refresh();work(c,()=>load(c));};
 $('refresh').onclick=()=>{if(ctx)work(ctx,()=>load(ctx));};
 $('verify').onclick=()=>{const c=ctx;if(c)work(c,async()=>{verifiedContact=null;$('bind').elements.verified.checked=false;const id=$('bind').elements.customerRef.value.trim(),d=await contact(c,id);if(!current(c))return;verifiedContact=id;$('contact').textContent='الاسم: '+d.displayName+' | الهاتف: '+d.mobile;status('تحقق من التطابق قبل اعتماد الحساب.');});};
 $('bind').elements.customerRef.oninput=()=>{verifiedContact=null;$('contact').textContent='';$('bind').elements.verified.checked=false;};

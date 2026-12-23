@@ -1,3 +1,4 @@
+import {mountInlineMaster} from '../shared/inline-master.mjs?v=inline1';
 import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
@@ -8,6 +9,7 @@ const bOk=b=>/^[A-Za-z0-9_-]{1,40}$/.test(b)&&!b.startsWith('pos-test-');
 const idOk=s=>/^[A-Za-z0-9_.-]{1,128}$/.test(s)&&!['.','..'].includes(s);
 const ref=(b,...p)=>doc(db,'erp','catchmobile','branches',b,...p);
 let account=null,profile=null,active=null,busy=false,epoch=0;
+ const master=mountInlineMaster({db,field:$('customer'),kind:'customer',context:()=>({uid:account?.uid,branch:val('branch'),member:profile}),isBusy:()=>busy});
 function reset(){active=null;$('detail').textContent='';$('review').hidden=true;$('post').hidden=true;}
 $('branch').oninput=reset;
 async function work(cb){
@@ -19,11 +21,11 @@ async function work(cb){
 $('login').onclick=()=>signInWithPopup(auth,g).catch(e=>say(e.message));
 $('logout').onclick=()=>signOut(auth);
 onAuthStateChanged(auth,async u=>{
- const t=++epoch;account=u;profile=null;reset();$('workspace').hidden=true;$('login').hidden=!!u;$('logout').hidden=!u;
+ const t=++epoch;account=u;profile=null;master.refresh();reset();$('workspace').hidden=true;$('login').hidden=!!u;$('logout').hidden=!u;
  if(!u){say('سجل الدخول بحساب Google مصرح.');return;}
  try{const m=(await getDocFromServer(doc(db,'members',u.uid))).data();if(epoch!==t)return;
   if(!m?.active||!['owner','branch_manager'].includes(m.role))throw Error('هالشاشة للمالك او مدير الفرع المصرح.');
-  if(SINGLE_BRANCH_MODE){const b=await verifyStoreBranch(db,doc,getDocFromServer,m);if(epoch!==t)return;bindStoreField($('branch'),b);}profile=m;$('workspace').hidden=false;say(SINGLE_BRANCH_MODE?'سجل تقييم الجهاز او افتح طلب سابق.':'حدد الفرع، ثم سجل تقييم الجهاز او افتح طلب سابق.');
+  if(SINGLE_BRANCH_MODE){const b=await verifyStoreBranch(db,doc,getDocFromServer,m);if(epoch!==t)return;bindStoreField($('branch'),b);}profile=m;master.refresh();$('workspace').hidden=false;say(SINGLE_BRANCH_MODE?'سجل تقييم الجهاز او افتح طلب سابق.':'حدد الفرع، ثم سجل تقييم الجهاز او افتح طلب سابق.');
  }catch(e){if(epoch===t)say(e.message);}
 });
 $('request').onsubmit=e=>{e.preventDefault();work(async(uid,current)=>{
