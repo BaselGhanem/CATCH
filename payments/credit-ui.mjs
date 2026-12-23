@@ -1,8 +1,9 @@
 import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
-import {getFirestore,doc,getDocFromServer,runTransaction,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
-import {readQuote,requestCredit,postCredit} from './credit-store.mjs';
+import {getFirestore,doc,collection,getDocFromServer,getDocsFromServer,query,orderBy,startAt,endAt,limit,runTransaction,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
+import {readQuote,requestCredit,postCredit} from './credit-store.mjs?v=advanced1';
+import {termsOf,dueDate} from './installment-model.mjs?v=advanced1';
 const app=initializeApp({apiKey:'AIzaSyAkLxyX9UOCk7AwwMdGiZ8ITiR_rKrFfmA',authDomain:'catch-262b5.firebaseapp.com',projectId:'catch-262b5',appId:'1:596446097181:web:d54fac69ddafa0d9273bf4'}),auth=getAuth(app),db=getFirestore(app),google=new GoogleAuthProvider();
 const $=id=>document.getElementById(id),val=id=>$(id).value.trim(),status=t=>$('status').textContent=t;
 const path=(b,k,id)=>doc(db,'erp','catchmobile','branches',b,k,id);
@@ -10,9 +11,43 @@ const safe=s=>typeof s==='string'&&/^[A-Za-z0-9_.-]{1,128}$/.test(s)&&!['.','..'
 const branchOk=b=>/^[A-Za-z0-9_-]{1,40}$/.test(b)&&!b.startsWith('pos-test-');
 const jod=n=>(n/1000).toFixed(3)+' د.ا';
 const amount=k=>{const n=$(k).valueAsNumber;return Number.isFinite(n)&&n>=0&&Math.abs(n*1000-Math.round(n*1000))<1e-5?Math.round(n*1000):NaN;};
-const date=new Intl.DateTimeFormat('ar-JO',{timeZone:'Asia/Amman',dateStyle:'medium'});
 let account=null,profile=null,quote=null,opened=null,busy=false,epoch=0;
-function reset(){quote=null;opened=null;$('plan').hidden=true;$('decision').hidden=true;$('execute').hidden=true;$('detail').textContent='';}
+function displaySchedule(node,terms){node.replaceChildren(...terms.map((x,i)=>{const li=document.createElement('li');li.textContent=(i+1)+'. '+x.date+' | '+jod(x.amount);return li;}));}
+function customRows(){
+ const custom=val('schedule-mode')==='custom',count=$('months').valueAsNumber;
+ $('months').max=custom?'6':'36';if(custom&&count>6)$('months').value='6';
+ $('custom-terms').hidden=!custom;$('first-due-field').hidden=custom;$('due').disabled=custom;$('due').required=!custom;
+ const container=$('custom-terms'),requested=$('months').valueAsNumber,n=custom&&Number.isInteger(requested)&&requested>=1&&requested<=6?requested:0;
+ while(container.children.length>n)container.lastElementChild.remove();
+ if(custom&&Number.isInteger(n)&&n>=1&&n<=6)while(container.children.length<n){
+  const i=container.children.length,box=document.createElement('fieldset'),legend=document.createElement('legend');legend.textContent='القسط '+(i+1);box.append(legend);
+  for(const [label,type] of [['تاريخ الاستحقاق','date'],['مبلغ القسط بالدينار','number']]){
+   const l=document.createElement('label'),input=document.createElement('input');l.textContent=label;input.type=type;input.required=true;if(type==='number'){input.min='0.001';input.step='0.001';}l.append(input);box.append(l);
+  }container.append(box);
+ }
+}
+function enteredTerms(){
+ const qty=$('qty').valueAsNumber,cash=amount('cash'),card=amount('card'),cliq=amount('cliq'),months=$('months').valueAsNumber;
+ const total=quote.unitPrice*qty+Math.floor((qty*quote.unitPrice*quote.taxBps+5000)/10000),principal=total-cash-card-cliq;
+ if(!Number.isInteger(qty)||qty<1||qty>Math.min(quote.available,999)||![cash,card,cliq].every(Number.isSafeInteger)||!Number.isSafeInteger(principal)||principal<months)throw Error('راجع مبلغ الدفعة الاولى والكمية.');
+ const custom=val('schedule-mode')==='custom';
+ const entries=custom?Array.from($('custom-terms').children).map(box=>{const [date,m]=box.querySelectorAll('input');const n=m.valueAsNumber,fils=Math.round(n*1000);if(!Number.isFinite(n)||Math.abs(n*1000-fils)>1e-5)throw Error('ادخل قيمة كل قسط بثلاث منازل عشرية او اقل.');return {due:dueDate(date.value),amount:fils};}):null;
+ const firstDue=custom?entries[0]?.due:dueDate(val('due'));
+ if(!firstDue||firstDue<=new Date())throw Error('موعد الاستحقاق الاول يجب ان يكون لاحقا.');
+ const terms={qty,cash,card,cliq,principal,months,firstDue,...(custom?{custom:entries}:{})};termsOf(terms);return {...terms,total};
+}
+function preview(){
+ if(!quote)return;try{const x=enteredTerms();$('plan-summary').textContent='الفاتورة '+jod(x.total)+' | الدفعة الاولى '+jod(x.cash+x.card+x.cliq)+' | المتبقي '+jod(x.principal);displaySchedule($('plan-preview'),termsOf(x));}catch(e){$('plan-summary').textContent=e.message;$('plan-preview').replaceChildren();}
+}
+$('plan').addEventListener('input',e=>{if(['months','schedule-mode'].includes(e.target.id))customRows();preview();});
+$('find-customer').onclick=()=>work(async current=>{
+ const b=val('branch'),q=val('customer-search');if(!q||!branchOk(b))throw Error('ادخل بداية اسم العميل.');
+ const snap=await getDocsFromServer(query(collection(db,'erp','catchmobile','branches',b,'crmContacts'),orderBy('displayName'),startAt(q),endAt(q+'\uf8ff'),limit(50)));
+ if(!current()||b!==val('branch'))return;$('customers').replaceChildren();const live=snap.docs.filter(r=>r.data().archived===false);
+ for(const r of live){const o=document.createElement('option');o.value=r.id;o.label=r.data().displayName;$('customers').append(o);}
+ if(live.length===1)$('customer').value=live[0].id;$('customer-status').textContent=live.length?'اختر المعرف من القائمة. النتائج '+live.length:'لا توجد مطابقة فعالة.';
+});
+function reset(){quote=null;opened=null;$('plan').hidden=true;$('decision').hidden=true;$('execute').hidden=true;$('detail').textContent='';$('approved-terms').replaceChildren();$('customers').replaceChildren();$('customer').value='';$('customer-status').textContent='';}
 async function work(fn){
  if(busy||!account||profile?.active!==true)return;busy=true;const g=epoch;const list=[...document.querySelectorAll('button')];list.forEach(n=>n.disabled=true);
  try{await fn(()=>g===epoch);}catch(e){if(g===epoch)status(e.code==='permission-denied'?'القواعد او صلاحية الفرع لا تسمح بهالعملية. ما تغيرت الذمم او المخزون.':e.message);}
@@ -29,15 +64,12 @@ onAuthStateChanged(auth,async u=>{
 $('quote').onsubmit=e=>{e.preventDefault();work(async current=>{
  const b=val('branch'),sku=val('sku');if(!branchOk(b)||!safe(sku))throw Error('راجع الفرع والصنف.');
  const p=await readQuote(db,b,sku);if(!current()||val('branch')!==b)return;
- quote={b,...p};$('qty').max=String(Math.min(999,p.available));$('plan').hidden=false;status(p.name+' | متاح '+p.available+' | '+jod(p.unitPrice)+' قبل الضريبة');
+ quote={b,...p};$('qty').max=String(Math.min(999,p.available));$('plan').hidden=false;customRows();preview();status(p.name+' | متاح '+p.available+' | '+jod(p.unitPrice)+' قبل الضريبة');
 });};
 $('plan').onsubmit=e=>{e.preventDefault();work(async current=>{
  if(!quote||val('branch')!==quote.b||val('sku')!==quote.sku)throw Error('حمل الصنف مرة ثانية.');
- const dateStr=val('due');
- if(!/^\d{4}-\d\d-\d\d$/.test(dateStr))throw Error('حدد تاريخ اول دفعة.');
- const id=crypto.randomUUID(),firstDue=new Date(dateStr+'T12:00:00+03:00');
- await requestCredit(db,quote.b,account.uid,id,{customerId:val('customer'),sku:quote.sku,qty:$('qty').valueAsNumber,
- unitPrice:quote.unitPrice,taxBps:quote.taxBps,cash:amount('cash'),card:amount('card'),cliq:amount('cliq'),months:$('months').valueAsNumber,firstDue});
+ const id=crypto.randomUUID(),terms=enteredTerms();
+ await requestCredit(db,quote.b,account.uid,id,{customerId:val('customer'),sku:quote.sku,unitPrice:quote.unitPrice,taxBps:quote.taxBps,...terms});
  if(current()){$('rid').value=id;$('plan').hidden=true;status('تم تسجيل طلب الخطة: '+id);}
 });};
 async function open(b,id,current){
@@ -46,15 +78,20 @@ async function open(b,id,current){
  const x=p.data(),review=a.data();
  if(!x||review?.kind!=='installment_plan'||review.reference!==id)throw Error('معرف الطلب غير موجود او غير مرتبط بخطة.');
  opened={b,id,x,review};
- const min=Math.floor(x.principal/x.months), remainder=x.principal%x.months;
- $('detail').textContent='عميل '+x.customerId+' | صنف '+x.sku+' × '+x.qty+' | دفعة '+jod(x.cash+x.card+x.cliq)+' | ذمة '+jod(x.principal)+' | '+x.months+' دفعة | اول استحقاق '+date.format(x.firstDue.toDate())+' | قيمة الدفعة '+jod(min)+(remainder?' وفرق '+jod(remainder)+' يضاف على الدفعة الاخيرة':'')+' | '+({pending:'بانتظار المراجعة',approved:'معتمد',rejected:'مرفوض',cancelled:'ملغى'}[review.status]||'');
+ const list=termsOf(x);
+ $('detail').textContent='عميل '+x.customerId+' | صنف '+x.sku+' × '+x.qty+' | دفعة '+jod(x.cash+x.card+x.cliq)+' | ذمة '+jod(x.principal)+' | '+x.months+' دفعة | '+({pending:'بانتظار المراجعة',approved:'معتمد',rejected:'مرفوض',cancelled:'ملغى'}[review.status]||'');
+ displaySchedule($('approved-terms'),list);
  const reviewer=profile.role==='owner'||(profile.role==='branch_manager'&&profile.permissions?.includes('sales.approve'));
  $('decision').hidden=!(reviewer&&review.actor!==account.uid&&review.status==='pending');
  $('execute').hidden=!(review.actor===account.uid&&review.status==='approved');
+ if(!$('execute').hidden){
+  const r=await getDocFromServer(path(b,'salesReceipts',id));if(!current()||val('branch')!==b)return;
+  if(r.exists()&&r.data().format==='spark-credit-v1'&&r.data().creditId===id){$('execute').hidden=true;$('detail').append(' | فاتورة مرحّلة '+r.data().number+' | مرجع الخطة '+id);}
+ }
 }
 $('find').onsubmit=e=>{e.preventDefault();work(async current=>{
  const b=val('branch'),id=val('rid');if(!branchOk(b)||!safe(id))throw Error('راجع رمز الفرع ومعرف الطلب.');
- opened=null;$('decision').hidden=true;$('execute').hidden=true;await open(b,id,current);
+ opened=null;$('decision').hidden=true;$('execute').hidden=true;$('detail').textContent='';$('approved-terms').replaceChildren();await open(b,id,current);
 });};
 $('decision').onsubmit=e=>{e.preventDefault();const change=e.submitter?.value;work(async current=>{
  if(!opened||opened.b!==val('branch')||!['approved','rejected'].includes(change))return;

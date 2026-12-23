@@ -5,7 +5,7 @@ import {bindPlanning} from './planning.mjs';
 import {registeredTax} from './tax-evidence.mjs';
 import {bindReconciliation} from './reconciliation.mjs?v=20261223-4';
 import {bindPayroll} from './payroll.mjs';
-import {receivableAsOf,payableAsOf,periodStatement} from './statements.mjs?v=20261223-ap';
+import {receivableAsOf,payableAsOf,periodStatement} from './statements.mjs?v=advanced1';
 import {bindSettlements} from './settlements.mjs';
 import {bindSupplier} from './supplier-payments.mjs?v=20261223-ap';
 import {bindCash} from './cash.mjs?v=20261223-3';
@@ -14,7 +14,7 @@ import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase
 import {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import {getFirestore,doc,collection,getDocFromServer,getDocsFromServer,query,where,limit,addDoc,runTransaction,serverTimestamp,Timestamp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import {requestExpense,postExpense,expenseCategories,expenseMethods} from './expenses.mjs';
-import {project,localDay,dayOf,accounts,csvCell} from './model.mjs?v=20261223-3';
+import {project,localDay,dayOf,accounts,csvCell} from './model.mjs?v=advanced1';
 const app=initializeApp({apiKey:'AIzaSyAkLxyX9UOCk7AwwMdGiZ8ITiR_rKrFfmA',authDomain:'catch-262b5.firebaseapp.com',projectId:'catch-262b5',appId:'1:596446097181:web:d54fac69ddafa0d9273bf4'}),auth=getAuth(app),db=getFirestore(app);
 const $=id=>document.getElementById(id),root=['erp','catchmobile'],D=(...p)=>doc(db,...root,...p),C=(...p)=>collection(db,...root,...p),B=(b,...p)=>D('branches',b,...p),BC=(b,...p)=>C('branches',b,...p);
 const money=n=>n==null?'غير متاح':new Intl.NumberFormat('en-JO',{minimumFractionDigits:3,maximumFractionDigits:3}).format(n/1000)+' JOD';

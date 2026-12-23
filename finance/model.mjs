@@ -1,3 +1,4 @@
+import {allocatedTerms} from '../payments/installment-model.mjs?v=advanced1';
 import {repairMoney,repairKey,validRepairPayment} from './repair-finance-model.mjs?v=20261223-3';
 import {validSettlement} from './settlements-model.mjs';
 const money = n => Number.isSafeInteger(n) && n >= 0;
@@ -111,13 +112,10 @@ export function project({sales=[],returns=[],purchases=[],purchaseReturns=[],par
 }
 export function agePlan(p,paid,asOf){
  if(!money(p.principal)||!money(paid)||paid>p.principal||!Number.isInteger(p.months)||p.months<1||p.months>36||p.principal<p.months)throw Error('خطة غير سليمة');
- const date=p.firstDue.toDate?.()??new Date(p.firstDue),regular=Math.floor(p.principal/p.months),buckets={current:0,days30:0,days60:0,days90:0,over90:0};
- let left=paid;
- for(let i=0;i<p.months;i++){
-  const month=date.getUTCMonth()+i,y=date.getUTCFullYear(),d=Math.min(date.getUTCDate(),new Date(Date.UTC(y,month+1,0)).getUTCDate());
-  const due=new Date(Date.UTC(y,month,d)),amount=regular+(i===p.months-1?p.principal%p.months:0),allocated=Math.min(left,amount);left-=allocated;
-  const age=Math.floor((Date.parse(asOf)-Date.parse(due.toISOString().slice(0,10)))/86400000);
-  const k=age<=0?'current':age<=30?'days30':age<=60?'days60':age<=90?'days90':'over90';buckets[k]+=amount-allocated;
+ const buckets={current:0,days30:0,days60:0,days90:0,over90:0};
+ for(const t of allocatedTerms(p,paid,asOf)){
+  const age=Math.floor((Date.parse(asOf)-Date.parse(t.date))/86400000);
+  const k=age<=0?'current':age<=30?'days30':age<=60?'days60':age<=90?'days90':'over90';buckets[k]+=t.remaining;
  }
  return {principal:p.principal,paid,outstanding:p.principal-paid,...buckets};
 }

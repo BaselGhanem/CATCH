@@ -1,4 +1,4 @@
-import {agePlan,dayOf,methods} from './model.mjs?v=20261223-3';
+import {agePlan,dayOf,methods} from './model.mjs?v=advanced1';
 const num=n=>Number.isSafeInteger(n)&&n>=0;
 const id=s=>typeof s==='string'&&s.length>0;
 const date=(v,asOf)=>{const d=dayOf(v);if(!/^\d{4}-\d{2}-\d{2}$/.test(d)||d>asOf)throw Error('تاريخ مستند غير مطابق للفترة');return d;};

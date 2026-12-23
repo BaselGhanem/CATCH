@@ -22,11 +22,12 @@ async function load(b,id){
  let draft=null;
  if(!w&&saleAccess()){
   const s=await read(d(b,'salesReceipts',id));
-  if(s?.format==='spark-v1'&&s.qty===1&&typeof s.serial==='string'&&validId(s.serial)&&validId(s.sku)&&s.at){
-   const p=await read(d(b,'catalog',s.sku)),termDays=p?.warrantyDays;
+  const line=s?.format==='spark-v1'?s:s?.format==='spark-v2'?[s.a,s.b].find(l=>l?.serial):null;
+  if(line?.qty===1&&typeof line.serial==='string'&&validId(line.serial)&&validId(line.sku)&&s.at){
+   const p=await read(d(b,'catalog',line.sku)),termDays=p?.warrantyDays;
    if(Number.isInteger(termDays)&&termDays>=1&&termDays<=1825){
     const expiresAt=new Timestamp(s.at.seconds+termDays*86400,s.at.nanoseconds);
-    if(expiresAt.toMillis()>Date.now())draft={sku:s.sku,serial:s.serial,saleNumber:s.number,termDays,startsAt:s.at,expiresAt};
+    if(expiresAt.toMillis()>Date.now())draft={sku:line.sku,serial:line.serial,saleNumber:s.number,termDays,startsAt:s.at,expiresAt};
    }
   }
  }
