@@ -127,6 +127,8 @@ export function project({sales=[],returns=[],purchases=[],purchaseReturns=[],par
   }
  }
  if(exchangeIncomplete){summary.returns=null;summary.returnTax=null;summary.refundsToReconcile=null;}
+ // Device cost includes a previously posted expense: no capitalisation GL yet.
+ summary.capitalizedCostUnreconciled=costAllowed&&[...costs.values()].some(c=>c?.capitalizedExpense===true);
  summary.net=missingReturnTax||invalidSales||invalidReturns?null:summary.sales-summary.tax-summary.returns+summary.returnTax;
  summary.gross=costAllowed&&!missingCosts&&summary.net!==null?summary.net-summary.cogs+summary.returnedCost:null;
  const totals={};for(const e of entries)for(const r of e.rows){const a=totals[r.account]??={debit:0,credit:0};a.debit+=r.debit??0;a.credit+=r.credit??0;}

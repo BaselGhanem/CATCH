@@ -33,6 +33,29 @@ def bounds(m,kind):
  return n,[x,lower,upper]
 transform(r'(?<![\w.])('+E+r')\s+is\s+int\s*&&\s*\1\s*(>=|>)\s*(\d+)\s*&&\s*\1\s*(<=|<)\s*(\d+)(?!\w)',lambda m:bounds(m,'Int'))
 transform(r'(?<![\w.])('+E+r')\s+is\s+string\s*&&\s*\1\.size\(\)\s*(>=|>)\s*(\d+)\s*&&\s*\1\.size\(\)\s*(<=|<)\s*(\d+)(?!\w)',lambda m:bounds(m,'String'))
+# A remaining type+lower/upper-bound pair; preserve literal comparison exactly.
+def single_bound(m,kind):
+ x=v.canonical(m[1]);op=m[2];bound=m[3]
+ n='__pred'+kind+{'>':'Gt','>=':'Ge','<':'Lt','<=':'Le'}[op]
+ istype='int' if kind=='Int' else 'string'
+ def render(args):
+  z,limit=args;term=z if kind=='Int' else z+'.size()'
+  return z+'is'+istype+'&&'+term+op+limit
+ body=render(['x','limit']).replace('xis','x is ').replace('&&',' && ')
+ register(n,['x','limit'],body,render)
+ return n,[x,bound]
+transform(r'(?<![\w.])('+E+r')\s+is\s+int\s*&&\s*\1\s*(>=|>)\s*(\d+)(?!\w)',lambda m:single_bound(m,'Int'))
+transform(r'(?<![\w.])('+E+r')\s+is\s+string\s*&&\s*\1\.size\(\)\s*(<=|<)\s*(\d+)(?!\w)',lambda m:single_bound(m,'String'))
+# Exact default-active comparison is common on legacy catalog/price masters.
+def active_default(m):
+ def render(args):return args[0]+".get('active',true)==true"
+ register('__predDefaultActive',['x'],render(['x']),render)
+ return '__predDefaultActive',[v.canonical(m[1])]
+changes=[];mask=v.masked(s)
+for m in re.finditer(r"(?<![\w.])("+E+r")\.get\(\s*'active'\s*,\s*true\s*\)\s*==\s*true\b",s):
+ if v.canonical(mask[m.start(1):m.end(1)])!=v.canonical(m[1]):continue
+ n,args=active_default(m);changes.append((m.start(),m.end(),n+'('+','.join(args)+')'));counts[n]+=1
+for a,b,t in reversed(changes):s=s[:a]+t+s[b:]
 def actor_at(m):
  def render(args):return args[0]+'.actor==request.auth.uid&&'+args[0]+'.at==request.time'
  register('__predActorAt',['x'],render(['x']),render)

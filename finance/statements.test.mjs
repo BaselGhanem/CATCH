@@ -31,3 +31,5 @@ const s={summary:{net:10000,gross:6000,cogs:4000,returnedCost:0,expenses:1000,co
 assert.equal(periodStatement(s,true).contribution,5000);
 assert.equal(periodStatement(s,false).margin,null);assert.equal(periodStatement({...s,summary:{...s.summary,supplierPaid:null}},true).cashCoverage,false);
 console.log('Source statements and historical aging checked');
+
+assert.equal(periodStatement({...s,summary:{...s.summary,capitalizedCostUnreconciled:true}},true).contribution,null);

@@ -63,6 +63,154 @@ service cloud.firestore {
     function rlCanWrite(b) { return rlCanRead(b) && cap('repair.write'); }
     function rlLead() { return owner() || branchManager(); }
     function tiImei(v) { return v is string && v.matches('^[0-9]{15}$'); }
+    // Owner-approved source-linked cost adjustments; no expense or quantity rewrites.
+    match /erp/catchmobile/branches {
+      function caRead(b) {
+        let m = me();
+        let br = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)).data;
+        return signed() && sparkRealBranch(b) && m.active == true && br.active == true
+          && (m.role == 'owner' || (b in m.branchIds && m.permissions.hasAll(['branch.read','cost.read','finance.read'])));
+      }
+      function caWrite(b,d) {
+        let m = me();
+        let br = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)).data;
+        return signed() && sparkRealBranch(b) && m.active == true && br.active == true
+          && (m.role == 'owner' || (b in m.branchIds && m.permissions.hasAll(['branch.read','finance.read','cost.read'])
+            && ((d.kind == 'freight' && m.permissions.hasAll(['finance.write','purchase.read']))
+              || (d.kind == 'refurbish' && m.permissions.hasAll(['inventory.write','inventory.read'])))));
+      }
+      function caOwner(b) {
+        let m = me();
+        return signed() && sparkRealBranch(b) && m.active == true && m.role == 'owner'
+          && get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)).data.active == true;
+      }
+      function caDoc(b,k,id) { return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/$(k)/$(id); }
+      function caExpense(b,d) {
+        let e = get(caDoc(b,'expenseReceipts',d.expenseId)).data;
+        return d.expenseId == 'exp-'+e.reference && e.approvedBy != e.actor && e.at is timestamp
+          && sparkMoney(e.amount) && e.amount > 0 && e.amount == d.expenseFils
+          && e.category == (d.kind == 'freight' ? 'transport' : 'maintenance');
+      }
+      function caFreight(b,d) {
+        let r = get(caDoc(b,'procPostedReceipts',d.sourceId)).data;
+        return r.sku == d.sku && r.costVersion == d.baseVersion && r.costFils == d.baseCostFils
+          && r.qty == d.quantity && r.totalFils == r.qty*r.costFils && r.at == d.sourceAt
+          && !exists(caDoc(b,'landedReceiptLocks',d.sourceId));
+      }
+      function caRefurbish(b,d) {
+        let v = get(caDoc(b,'devices',d.sourceId)).data;
+        let c = get(caDoc(b,'costVersions',d.baseVersion)).data;
+        return tiImei(d.sourceId) && v.status == 'متوفر' && v.productId == d.sku && v.costVersion == d.baseVersion
+          && v.get('updatedAt',v.get('openedAt',null)) == d.sourceAt
+          && c.productId == d.sku && c.serial == d.sourceId && c.costFils == d.baseCostFils
+          && d.quantity == 1 && get(caDoc(b,'catalog',d.sku)).data.trackSerial == true;
+      }
+      function caBasis(b,d) {
+        return refId(d.sourceId) && refId(d.expenseId) && refId(d.sku) && refId(d.baseVersion) && d.sourceAt is timestamp
+          && d.kind in ['freight','refurbish'] && sparkMoney(d.baseCostFils) && sparkMoney(d.expenseFils) && d.expenseFils > 0
+          && d.quantity is int && d.quantity >= 1 && d.quantity <= 999 && sparkMoney(d.totalFils)
+          && d.totalFils == d.baseCostFils*d.quantity+d.expenseFils
+          && sparkMoney(d.unitFils) && d.remainderFils is int && d.remainderFils >= 0 && d.remainderFils < d.quantity
+          && d.totalFils == d.unitFils*d.quantity+d.remainderFils
+          && !exists(caDoc(b,'costExpenseLocks',d.expenseId)) && caExpense(b,d)
+          && (d.kind == 'freight' ? caFreight(b,d) : caRefurbish(b,d));
+      }
+      function caMovement(i) {
+        return {'kind':i.kind,'sourceId':i.sourceId,'expenseId':i.expenseId,'sku':i.sku,'baseVersion':i.baseVersion,
+          'baseCostFils':i.baseCostFils,'quantity':i.quantity,'sourceAt':i.sourceAt,'expenseFils':i.expenseFils,
+          'totalFils':i.totalFils,'unitFils':i.unitFils,'remainderFils':i.remainderFils,'requestActor':i.actor,
+          'approvedBy':request.auth.uid,'at':request.time};
+      }
+      function caVersion(d,id) {
+        return {'productId':d.sku,'serial':d.sourceId,'costFils':d.unitFils,'openedAt':request.time,
+          'capitalizedExpense':true,'priorCostVersion':d.baseVersion,'refurbishMovementId':id};
+      }
+      function caLanded(d) {
+        return {'sourceId':d.sourceId,'sku':d.sku,'baseVersion':d.baseVersion,'baseCostFils':d.baseCostFils,
+          'quantity':d.quantity,'freightFils':d.expenseFils,'totalFils':d.totalFils,'unitFils':d.unitFils,
+          'remainderFils':d.remainderFils,'at':request.time};
+      }
+      function caFresh(b,id,d) {
+        return !exists(caDoc(b,'costAdjustmentMovements',id)) && d.approvedBy == request.auth.uid && d.at == request.time;
+      }
+      function caPair(b,id,d) {
+        let lock = getAfter(caDoc(b,'costExpenseLocks',d.expenseId)).data;
+        return lock == {'movementId':id,'at':request.time}
+          && (d.kind == 'freight' ?
+            getAfter(caDoc(b,'landedReceiptLocks',d.sourceId)).data == lock
+            && getAfter(caDoc(b,'landedReceiptVersions',id)).data == caLanded(d)
+            : getAfter(caDoc(b,'costVersions',id)).data == caVersion(d,id)
+            && getAfter(caDoc(b,'devices',d.sourceId)).data.costVersion == id
+            && getAfter(caDoc(b,'devices',d.sourceId)).data.updatedAt == request.time);
+      }
+      match /{branchId}/costAdjustmentIntents/{id} {
+        allow get,list: if caRead(branchId);
+        allow create: if caWrite(branchId,request.resource.data) && refId(id)
+          && request.resource.data.keys().hasOnly(['kind','sourceId','expenseId','sku','baseVersion','baseCostFils','quantity','sourceAt','expenseFils','totalFils','unitFils','remainderFils','reason','actor','at','status','decidedBy','decidedAt','decisionReason'])
+          && opened(request.resource.data) && caBasis(branchId,request.resource.data);
+        allow update: if (caRead(branchId) && resource.data.actor == request.auth.uid && decided(resource.data,request.resource.data,['cancelled']))
+            || (caOwner(branchId) && resource.data.actor != request.auth.uid && (decided(resource.data,request.resource.data,['rejected'])
+            || (decided(resource.data,request.resource.data,['posted'])
+              && !exists(caDoc(branchId,'costAdjustmentMovements',id))
+              && getAfter(caDoc(branchId,'costAdjustmentMovements',id)).data == caMovement(resource.data))));
+        allow delete: if false;
+      }
+      match /{branchId}/costAdjustmentMovements/{id} {
+        allow get,list: if caRead(branchId);
+        allow create: if caOwner(branchId) && refId(id)
+          && get(caDoc(branchId,'costAdjustmentIntents',id)).data.status == 'pending'
+          && getAfter(caDoc(branchId,'costAdjustmentIntents',id)).data.status == 'posted'
+          && getAfter(caDoc(branchId,'costAdjustmentIntents',id)).data.decidedAt == request.time
+          && request.resource.data == caMovement(get(caDoc(branchId,'costAdjustmentIntents',id)).data)
+          && caPair(branchId,id,request.resource.data);
+        allow update,delete: if false;
+      }
+      match /{branchId}/costExpenseLocks/{expenseId} {
+        allow get: if caRead(branchId);
+        allow create: if caOwner(branchId) && refId(request.resource.data.movementId)
+          && request.resource.data == {'movementId':request.resource.data.movementId,'at':request.time}
+          && caFresh(branchId,request.resource.data.movementId,getAfter(caDoc(branchId,'costAdjustmentMovements',request.resource.data.movementId)).data)
+          && getAfter(caDoc(branchId,'costAdjustmentMovements',request.resource.data.movementId)).data.expenseId == expenseId;
+        allow list,update,delete: if false;
+      }
+      match /{branchId}/landedReceiptLocks/{receiptId} {
+        allow get: if caRead(branchId);
+        allow create: if caOwner(branchId) && refId(request.resource.data.movementId)
+          && request.resource.data == {'movementId':request.resource.data.movementId,'at':request.time}
+          && caFresh(branchId,request.resource.data.movementId,getAfter(caDoc(branchId,'costAdjustmentMovements',request.resource.data.movementId)).data)
+          && getAfter(caDoc(branchId,'costAdjustmentMovements',request.resource.data.movementId)).data.kind == 'freight'
+          && getAfter(caDoc(branchId,'costAdjustmentMovements',request.resource.data.movementId)).data.sourceId == receiptId;
+        allow list,update,delete: if false;
+      }
+      match /{branchId}/landedReceiptVersions/{id} {
+        allow get,list: if caRead(branchId);
+        allow create: if caOwner(branchId) && refId(id)
+          && caFresh(branchId,id,getAfter(caDoc(branchId,'costAdjustmentMovements',id)).data)
+          && getAfter(caDoc(branchId,'costAdjustmentMovements',id)).data.kind == 'freight'
+          && request.resource.data == caLanded(getAfter(caDoc(branchId,'costAdjustmentMovements',id)).data);
+        allow update,delete: if false;
+      }
+      match /{branchId}/costVersions/{id} {
+        allow create: if caOwner(branchId) && refId(id)
+          && caFresh(branchId,id,getAfter(caDoc(branchId,'costAdjustmentMovements',id)).data)
+          && getAfter(caDoc(branchId,'costAdjustmentMovements',id)).data.kind == 'refurbish'
+          && request.resource.data == caVersion(getAfter(caDoc(branchId,'costAdjustmentMovements',id)).data,id);
+      }
+      match /{branchId}/devices/{serial} {
+        allow update: if caOwner(branchId) && refId(request.resource.data.lastRefurbishId)
+          && caFresh(branchId,request.resource.data.lastRefurbishId,getAfter(caDoc(branchId,'costAdjustmentMovements',request.resource.data.lastRefurbishId)).data)
+          && getAfter(caDoc(branchId,'costAdjustmentMovements',request.resource.data.lastRefurbishId)).data.kind == 'refurbish'
+          && getAfter(caDoc(branchId,'costAdjustmentMovements',request.resource.data.lastRefurbishId)).data.sourceId == serial
+          && request.resource.data.costVersion == request.resource.data.lastRefurbishId
+          && request.resource.data.updatedAt == request.time
+          && resource.data.status == 'متوفر'
+          && resource.data.costVersion == getAfter(caDoc(branchId,'costAdjustmentMovements',request.resource.data.lastRefurbishId)).data.baseVersion
+          && resource.data.productId == getAfter(caDoc(branchId,'costAdjustmentMovements',request.resource.data.lastRefurbishId)).data.sku
+          && resource.data.get('updatedAt',resource.data.get('openedAt',null)) == getAfter(caDoc(branchId,'costAdjustmentMovements',request.resource.data.lastRefurbishId)).data.sourceAt
+          && get(caDoc(branchId,'catalog',resource.data.productId)).data.trackSerial == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['costVersion','lastRefurbishId','updatedAt']);
+      }
+    }
     // Exact technician attribution paths; no payroll or inventory mutations.
     match /erp/catchmobile/branches {
       function techAccess(b,lead) {
@@ -2934,13 +3082,24 @@ service cloud.firestore {
           && d.values.gross == null && d.values.expenses == null && d.values.payroll == null
           && d.key == 'rep_'+d.employee+'_'+d.month;
       }
+      function planProduct(b,d) {
+        let p = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/catalog/$(d.sku)).data;
+        return d.keys().hasOnly(['key','kind','month','employee','employeeName','sku','values','revisionId','previousId','version','actor','at'])
+          && d.kind == 'product' && refId(d.sku) && d.sku.size() <= 110 && d.key == 'sku_'+d.sku+'_'+d.month
+          && p.get('active',true) == true && d.employee == null && d.employeeName == null
+          && d.values.keys().hasOnly(['sales','units']) && planAmount(d.values.sales)
+          && (d.values.units == null || (d.values.units is int && d.values.units >= 0 && d.values.units <= 1000000))
+          && (d.values.sales != null || d.values.units != null);
+      }
       function planShape(b,d) {
-        return d.keys().hasOnly(['key','kind','month','employee','employeeName','values','revisionId','previousId','version','actor','at'])
-          && payPeriod(d.month) && d.values is map && d.values.keys().hasOnly(['sales','gross','expenses','payroll'])
-          && planAmount(d.values.sales) && planAmount(d.values.gross) && planAmount(d.values.expenses) && planAmount(d.values.payroll)
-          && (d.values.sales != null || d.values.gross != null || d.values.expenses != null || d.values.payroll != null)
-          && ((d.kind == 'branch' && d.key == 'budget_'+d.month && d.employee == null && d.employeeName == null)
-            || (d.kind == 'rep' && planEmployee(b,d)))
+        return payPeriod(d.month) && d.values is map
+          && (d.kind == 'product' ? planProduct(b,d) : (
+            d.keys().hasOnly(['key','kind','month','employee','employeeName','values','revisionId','previousId','version','actor','at'])
+            && d.values.keys().hasOnly(['sales','gross','expenses','payroll'])
+            && planAmount(d.values.sales) && planAmount(d.values.gross) && planAmount(d.values.expenses) && planAmount(d.values.payroll)
+            && (d.values.sales != null || d.values.gross != null || d.values.expenses != null || d.values.payroll != null)
+            && ((d.kind == 'branch' && d.key == 'budget_'+d.month && d.employee == null && d.employeeName == null)
+              || (d.kind == 'rep' && planEmployee(b,d)))))
           && refId(d.revisionId) && d.version is int && d.version >= 1 && d.actor == request.auth.uid && d.at == request.time;
       }
       function planPaired(b,d) {

@@ -5,6 +5,7 @@ import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} f
 import {getFirestore,doc,collection,query,where,limit,getDocFromServer,getDocsFromServer,serverTimestamp,runTransaction} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import * as receiveSdk from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import {openReceiving} from './receiving.mjs';
+import {createCostAdjustmentPanel} from './cost-adjustment-ui.mjs?v=cost1';
 const config={apiKey:'AIzaSyAkLxyX9UOCk7AwwMdGiZ8ITiR_rKrFfmA',authDomain:'catch-262b5.firebaseapp.com',projectId:'catch-262b5',storageBucket:'catch-262b5.firebasestorage.app',messagingSenderId:'596446097181',appId:'1:596446097181:web:d54fac69ddafa0d9273bf4'};
 const app=initializeApp(config), db=getFirestore(app), auth=getAuth(app);
 const kinds={purchase_order:'امر شراء',purchase_receive:'استلام كامل او جزئي',purchase_return:'مرتجع شراء',supplier_quote:'عرض مورد',supplier_payment:'دفعة مورد'};
@@ -83,6 +84,7 @@ function requestRow(c,d){
  return r;
 }
 async function render(c){
+ await costPanel.render(c);
  const d=$('drafts'),out=$('requests');
  $('receiving').hidden=!makeDraft(c);
  $('draft-panel').hidden=!seeDraft(c)&&!makeDraft(c);$('draft').hidden=!makeDraft(c);
@@ -107,9 +109,10 @@ async function render(c){
  out.replaceChildren(...(list.length?list.map(x=>requestRow(c,x)):[el('p','لا توجد طلبات معروضة.')]));
  if(checks.some(x=>x.status==='rejected'))out.append(el('p','لم يتم تحميل بعض انواع الطلبات. قد تكون خارج صلاحيتك.'));
 }
+const costPanel=createCostAdjustmentPanel({db,sdk:receiveSdk,workspace:$('workspace'),getCurrent:()=>current,notify:hint,run:work});
 $('login').onclick=()=>signInWithPopup(auth,new GoogleAuthProvider()).catch(e=>hint(e.message));
 $('logout').onclick=()=>work(()=>signOut(auth));
-onAuthStateChanged(auth,async u=>{current=null;refreshMasters();$('workspace').hidden=true;$('scope').hidden=true;$('login').hidden=!!u;$('logout').hidden=!u;if(!u){hint('سجل الدخول.');return;}if(!SINGLE_BRANCH_MODE){$('scope').hidden=false;hint('افتح فرعا مصرحا لك.');return;}try{const m=(await getDocFromServer(doc(db,'members',u.uid))).data();const b=await verifyStoreBranch(db,doc,getDocFromServer,m);if(auth.currentUser?.uid!==u.uid)return;bindStoreField($('branch'),b);$('scope').requestSubmit();}catch(e){if(auth.currentUser?.uid===u.uid)hint(e.message);}});
+onAuthStateChanged(auth,async u=>{current=null;costPanel.clear();refreshMasters();$('workspace').hidden=true;$('scope').hidden=true;$('login').hidden=!!u;$('logout').hidden=!u;if(!u){hint('سجل الدخول.');return;}if(!SINGLE_BRANCH_MODE){$('scope').hidden=false;hint('افتح فرعا مصرحا لك.');return;}try{const m=(await getDocFromServer(doc(db,'members',u.uid))).data();const b=await verifyStoreBranch(db,doc,getDocFromServer,m);if(auth.currentUser?.uid!==u.uid)return;bindStoreField($('branch'),b);$('scope').requestSubmit();}catch(e){if(auth.currentUser?.uid===u.uid)hint(e.message);}});
 $('scope').onsubmit=e=>{e.preventDefault();work(async()=>{
  const uid=auth.currentUser?.uid,branch=$('branch').value.trim();if(!uid||!/^[A-Za-z0-9_-]{1,40}$/.test(branch))throw Error('رمز الفرع غير صالح.');
  const [m,b]=await Promise.all([getDocFromServer(doc(db,'members',uid)),getDocFromServer(doc(db,...root(branch)))]);

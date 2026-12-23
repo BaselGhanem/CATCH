@@ -2,6 +2,7 @@ import {doc,collection,query,where,limit,getDocsFromServer,runTransaction,server
 import {localDay} from './model.mjs?v=basket3';
 import {fils} from './cash-model.mjs?v=basket3';
 import {metrics,metricLabels,change,targetResult,actualMetrics,monthlyRange,priorWindow,repActuals} from './planning-model.mjs?v=basket3';
+import {productTargetValues,productActuals,productRows,productKey} from './product-target-model.mjs?v=product1';
 import {exportXlsx} from '../exports/xlsx.mjs';
 const $=id=>document.getElementById(id),el=(tag,value)=>{const e=document.createElement(tag);e.textContent=value;return e;};
 const today=()=>localDay(new Date()),amount=n=>n==null?'غير متاح':(n/1000).toLocaleString('en-JO',{minimumFractionDigits:3,maximumFractionDigits:3})+' JOD',pct=n=>n==null?'—':n.toFixed(1)+'%';
@@ -9,14 +10,14 @@ const check=(v,m)=>{if(!v)throw Error(m);},validMonth=m=>/^20\d{2}-(0[1-9]|1[0-2
 const root=['erp','catchmobile'],keys={sales:'planSales',gross:'planGross',expenses:'planExpense',payroll:'planPayroll'};
 const numInput=id=>$(id).value===''?null:fils($(id).value);
 export function bindPlanning({db,context,can,run,readPeriod,notify,table}){
- let rev=0,employees=[],heads=[],monthly=null,comparison=null;
+ let rev=0,employees=[],catalog=[],heads=[],monthly=null,comparison=null;
  const ctxt=()=>({...context(),rev,month:$('planMonth').value}),valid=t=>JSON.stringify(t)===JSON.stringify(ctxt());
  const allowed=()=>can('planning.read'),owner=()=>can('planning.owner');
  const H=(b,k,id)=>doc(db,...root,'branches',b,k,id),C=(b,k)=>collection(db,...root,'branches',b,k);
  $('planMonth').value=today().slice(0,7);
  function clearComparison(){comparison=null;$('compareRows').replaceChildren();$('compareExport').disabled=true;}
- function clearMonth(){monthly=null;heads=[];$('planBudgetForm').hidden=true;$('planRepForm').hidden=true;$('budgetCards').replaceChildren();$('budgetRows').replaceChildren();$('repTargetRows').replaceChildren();$('planExport').disabled=true;$('planStatus').textContent='';$('planHistoryRows').replaceChildren();}
- function reset(){++rev;employees=[];clearMonth();clearComparison();$('planEmployee').replaceChildren();$('planBudgetForm').reset();$('planRepForm').reset();$('planBudgetForm').hidden=true;$('planRepForm').hidden=true;}
+ function clearMonth(){monthly=null;heads=[];$('planBudgetForm').hidden=true;$('planRepForm').hidden=true;$('budgetCards').replaceChildren();$('budgetRows').replaceChildren();$('repTargetRows').replaceChildren();$('productTargetRows').replaceChildren();$('planProductForm').hidden=true;$('planProductExport').disabled=true;$('planExport').disabled=true;$('planStatus').textContent='';$('planHistoryRows').replaceChildren();}
+ function reset(){++rev;employees=[];catalog=[];clearMonth();clearComparison();$('planEmployee').replaceChildren();$('planProduct').replaceChildren();$('planProductForm').reset();$('planProductSearch').value='';$('planBudgetForm').reset();$('planRepForm').reset();$('planBudgetForm').hidden=true;$('planRepForm').hidden=true;}
  function update(){$('planningTab').hidden=!allowed();$('planEditor').hidden=!owner();}
  function defaults(){const x=ctxt();if(x.from&&x.to&&x.from<=x.to){const p=priorWindow(x.from,x.to);$('compareFrom').value=p.from;$('compareTo').value=p.to;}}
  async function compare(){
@@ -40,7 +41,7 @@ export function bindPlanning({db,context,can,run,readPeriod,notify,table}){
  async function history(){
   const t=ctxt();if(!allowed()||!t.b)return;const snap=await getDocsFromServer(query(C(t.b,'planningRevisions'),where('month','==',t.month),limit(301)));check(snap.size<=300,'عدد تعديلات الخطة يتجاوز حد القراءة');
   if(!valid(t))return;const rows=snap.docs.map(x=>x.data()).sort((a,b)=>(b.at?.seconds??0)-(a.at?.seconds??0)||b.version-a.version);
-  table($('planHistoryRows'),['النوع','الموظف','النسخة','التاريخ','صافي المبيعات','مجمل الربح','المصروفات','الرواتب'],rows.map(x=>[x.kind==='branch'?'ميزانية الفرع':'هدف الموظف',x.employeeName??'—',x.version,x.at?.toDate?.().toLocaleString('en-GB',{timeZone:'Asia/Amman'})??'—',...metrics.map(k=>amount(x.values[k]))]));
+  table($('planHistoryRows'),['النوع','الموظف / الصنف','النسخة','التاريخ','صافي المبيعات','مجمل الربح','المصروفات','الرواتب','الكمية'],rows.map(x=>[x.kind==='branch'?'ميزانية الفرع':x.kind==='product'?'هدف الصنف':'هدف الموظف',x.sku??x.employeeName??'—',x.version,x.at?.toDate?.().toLocaleString('en-GB',{timeZone:'Asia/Amman'})??'—',...metrics.map(k=>amount(x.values[k])),x.values.units??'—']));
  }
  $('planHistory').onclick=()=>run(history);
  function populate(){
@@ -49,15 +50,24 @@ export function bindPlanning({db,context,can,run,readPeriod,notify,table}){
   for(const k of metrics)$(keys[k]).value=budget?.values?.[k]==null?'':(budget.values[k]/1000).toFixed(3);
   $('planBudgetForm').hidden=false;$('planRepForm').hidden=false;
   const prior=$('planEmployee').value;$('planEmployee').replaceChildren(new Option('اختر الموظف',''),...employees.map(e=>new Option(e.name+(e.active?'':' (غير فعال)'),e.id)));if(employees.some(e=>e.id===prior))$('planEmployee').value=prior;
-  repInput();
+  const priorSku=$('planProduct').value;$('planProduct').replaceChildren(new Option('اختر الصنف',''),...catalog.filter(p=>p.active!==false&&/^[A-Za-z0-9_.-]{1,110}$/.test(p.id)).map(p=>new Option(p.name??p.id,p.id)));
+  if([...$('planProduct').options].some(o=>o.value===priorSku))$('planProduct').value=priorSku;
+  $('planProductForm').hidden=false;productInput();repInput();
  }
  function repInput(){const h=heads.find(x=>x.kind==='rep'&&x.employee===$('planEmployee').value);$('planRepSales').value=h?.values?.sales==null?'':(h.values.sales/1000).toFixed(3);}
+ function productInput(){const h=heads.find(x=>x.kind==='product'&&x.sku===$('planProduct').value);$('planProductSales').value=h?.values?.sales==null?'':(h.values.sales/1000).toFixed(3);$('planProductUnits').value=h?.values?.units??'';}
+ function visibleProducts(){const q=$('planProductSearch').value.trim().toLowerCase();return (monthly?.products??[]).filter(x=>[x.sku,x.name].join(' ').toLowerCase().includes(q));}
+ function renderProducts(){
+  const fmt=(r,v)=>r.metric==='units'?(v??'غير متاح'):amount(v);
+  table($('productTargetRows'),['الصنف','المؤشر','الهدف','الفعلي','الفرق','التحقق %','نسخة الهدف'],visibleProducts().flatMap(p=>p.metrics.map(r=>[p.name+' | '+p.sku,r.metric==='units'?'كمية':'قيمة قبل الضريبة',fmt(r,r.target),fmt(r,r.actual),fmt(r,r.difference),pct(r.attainment),p.version??'—'])));
+ }
  async function loadMonth(){
   const t=ctxt(),range=monthlyRange(t.month,today());check(allowed()&&t.b,'اختر الفرع');
   clearMonth();notify('جاري قراءة الخطط والمبيعات الفعلية للشهر...');
-  const [h,data,staff]=await Promise.all([loadHeads(t),range.to?readPeriod(range.from,range.to):null,owner()?getDocsFromServer(query(collection(db,'members'),limit(301))):null]);
+  const [h,data,staff,items]=await Promise.all([loadHeads(t),range.to?readPeriod(range.from,range.to):null,owner()?getDocsFromServer(query(collection(db,'members'),limit(301))):null,owner()?getDocsFromServer(query(C(t.b,'catalog'),limit(1001))):null]);
   if(!valid(t)||!h)return;heads=h;
   if(staff){check(staff.size<=300,'عدد الموظفين يتجاوز الحد');employees=staff.docs.map(x=>({id:x.id,...x.data()})).filter(x=>x.branchIds?.includes(t.b)&&['sales_rep','cashier'].includes(x.role));}
+  if(items){check(items.size<=1000,'عدد الاصناف يتجاوز حد القراءة الآمن');catalog=items.docs.map(x=>({id:x.id,...x.data()}));}else catalog=[];
   populate();
   const actual=data?actualMetrics(data.data,true):Object.fromEntries(metrics.map(k=>[k,null])),groups=data?repActuals(data.sales,data.returns,data.originals):null;
   const budget=heads.find(x=>x.kind==='branch'),br=metrics.map(k=>({metric:k,label:metricLabels[k],actual:actual[k],target:budget?.values?.[k]??null,...targetResult(actual[k],budget?.values?.[k],['expenses','payroll'].includes(k))}));
@@ -67,7 +77,7 @@ export function bindPlanning({db,context,can,run,readPeriod,notify,table}){
   const names=new Map(employees.map(e=>[e.id,e.name]));
   const uids=new Set([...targetHeads.keys(),...names.keys(),...(groups?.keys()??[])]);
   const reps=[...uids].map(uid=>{const h=targetHeads.get(uid),a=groups===null?null:(groups.get(uid)??0),tar=h?.values?.sales??null;return {uid,name:h?.employeeName??names.get(uid)??uid,actual:a,target:tar,...targetResult(a,tar)};}).sort((a,b)=>(b.actual??-Infinity)-(a.actual??-Infinity));
-  monthly={t,range,br,reps};$('planStatus').textContent=range.to?'الفترة الفعلية '+range.from+' الى '+range.to+' | الهدف لشهر كامل. ':'شهر مستقبلي | لا تعرض فعليات.';
+  monthly={t,range,br,reps,products:productRows(heads,productActuals(data,range),catalog)};renderProducts();$('planProductExport').disabled=false;$('planStatus').textContent=range.to?'الفترة الفعلية '+range.from+' الى '+range.to+' | الهدف لشهر كامل. ':'شهر مستقبلي | لا تعرض فعليات.';
   $('planStatus').append(document.createTextNode(!data?'':groups===null?'تعذر ربط بعض مستندات البيع والمردود؛ ارقام المندوبين غير متاحة.':'مبيعات المندوب قبل الضريبة ناقص المردود المرتبط به، بغض النظر عمن سجل المردود.'));
   const rows=a=>a.map(r=>[r.label??r.name,amount(r.target),amount(r.actual),amount(r.difference),pct(r.attainment),r.favorable===null?'غير معرف':r.favorable?'ضمن الهدف':'خارج الهدف']);
   $('budgetCards').replaceChildren(...br.map(r=>{
@@ -92,6 +102,22 @@ export function bindPlanning({db,context,can,run,readPeriod,notify,table}){
     tx.set(head,record);tx.set(revision,record);
   });if(valid(t)){notify('تم حفظ الخطة مع سجل نسخة مستقل.');await loadMonth();}
  }
+ async function saveProduct(){
+  const t=ctxt();check(owner()&&validMonth(t.month)&&t.b,'المالك يحدد الخطة');
+  const sku=$('planProduct').value,p=catalog.find(x=>x.id===sku&&x.active!==false);check(p,'اختر صنفا فعالا');
+  const values=productTargetValues(numInput('planProductSales'),$('planProductUnits').value===''?null:Number($('planProductUnits').value));
+  const key=productKey(sku,t.month),head=H(t.b,'planningHeads',key),id=crypto.randomUUID(),revision=H(t.b,'planningRevisions',id);
+  await runTransaction(db,async tx=>{
+   check(valid(t)&&owner(),'تغير الحساب او الشهر');
+   const old=(await tx.get(head)).data();
+   const record={key,kind:'product',month:t.month,sku,employee:null,employeeName:null,values,revisionId:id,previousId:old?.revisionId??null,version:(old?.version??0)+1,actor:t.uid,at:serverTimestamp()};
+   tx.set(head,record);tx.set(revision,record);
+  });if(valid(t)){notify('تم حفظ هدف الصنف مع نسخة مستقلة.');await loadMonth();}
+ }
+ $('planProduct').onchange=productInput;$('planProductSearch').oninput=()=>{if(monthly)renderProducts();};
+ $('planProductForm').onsubmit=e=>{e.preventDefault();run(saveProduct);};
+ $('planProductExport').onclick=()=>{if(!monthly)return;const {t,range}=monthly;
+ exportXlsx('CATCH-product-targets-'+t.month,'Product targets',['Branch','Month','Actual through','SKU','Product','Metric','Target','Actual','Difference','Attainment %','Revision'],visibleProducts().flatMap(p=>p.metrics.map(r=>[t.b,t.month,range.to??'Future',p.sku,p.name,r.metric==='units'?'Units':'Net sales JOD',...[r.target,r.actual,r.difference].map(v=>v==null?'Unavailable':r.metric==='units'?v:v/1000),r.attainment??'Unavailable',p.version??'Not planned'])));};
  $('compareDefault').onclick=defaults;$('compareLoad').onclick=()=>run(compare);$('compareFrom').onchange=$('compareTo').onchange=clearComparison;
  $('planLoad').onclick=()=>run(loadMonth);$('planMonth').onchange=()=>{++rev;clearMonth();$('planBudgetForm').hidden=true;$('planRepForm').hidden=true;};
  $('planEmployee').onchange=repInput;

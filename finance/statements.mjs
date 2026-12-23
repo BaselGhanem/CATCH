@@ -39,8 +39,8 @@ export function periodStatement(result,profitAllowed){
  const complete=result.issues.length===0;
  const margin=profitAllowed&&s.gross!==null?s.gross:null;
  // This is a sales-only contribution; repair income, payroll and unposted items are excluded.
- const contribution=margin!==null&&s.expenses!==null&&complete?margin-s.expenses:null;
+ const contribution=margin!==null&&s.expenses!==null&&complete&&!s.capitalizedCostUnreconciled?margin-s.expenses:null;
  const tender=['cash','card','cliq','bank'].map(k=>{const t=result.totals[k]??{debit:0,credit:0};return {account:k,inflow:t.debit,outflow:t.credit,net:t.debit-t.credit};});
  const cashCoverage=complete&&[s.expenses,s.collected,s.supplierPaid,s.refundPaid,s.transferred,s.payrollPaid,s.repairCollected].every(v=>Number.isSafeInteger(v));
- return {netSales:s.net,cost:margin===null?null:s.cogs-s.returnedCost,margin,expenses:s.expenses,payrollPaid:s.payrollPaid,contribution,tender,cashCoverage};
+ return {netSales:s.net,cost:margin===null?null:s.cogs-s.returnedCost,margin,expenses:s.expenses,payrollPaid:s.payrollPaid,contribution,capitalizedCostUnreconciled:!!s.capitalizedCostUnreconciled,tender,cashCoverage};
 }

@@ -2,7 +2,7 @@ import {exchangeCoverage,dayBounds} from './exchange-coverage.mjs';
 import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {repairReceivablesAsOf} from './repair-finance-model.mjs?v=20261223-3';
 import {bindRepairFinance} from './repair-finance.mjs?v=20261223-3';
-import {bindPlanning} from './planning.mjs';
+import {bindPlanning} from './planning.mjs?v=product-landed1';
 import {registeredTax} from './tax-evidence.mjs?v=basket3';
 import {bindReconciliation} from './reconciliation.mjs?v=20261223-4';
 import {bindPayroll} from './payroll.mjs?v=service2';
@@ -117,6 +117,7 @@ function showStatement(result){
  const x=periodStatement(result,has('cost.read')&&has('profit.read'));statementReport=x;
  table($('statementProfit'),['البند','القيمة JOD'],[['صافي مبيعات قبل الضريبة',money(x.netSales)],['صافي تكلفة البيع',money(x.cost)],['مجمل ربح البيع',money(x.margin)],['مصروفات تشغيلية موثقة',money(x.expenses)],['صافي رواتب مدفوعة (منفصل)',money(x.payrollPaid)],['مساهمة البيع بعد المصروف المسجل',money(x.contribution)]]);
  $('statementCoverage').textContent=x.cashCoverage?'الحركات المسجلة في المصادر المشمولة فقط؛ ليست رصيد افتتاح او اغلاق البنك او كشفه.':'تغطية غير مكتملة: الارقام ادناه حركة المصادر المقروءة فقط، وليست كامل السيولة.';
+ if(x.capitalizedCostUnreconciled)$('statementCoverage').textContent+=' احتساب المساهمة بعد المصروف غير متاح: توجد تكلفة تجهيز محملة من مصروف سابق ولم تتم تسويتها محاسبيا.';
  table($('statementTender'),['وسيلة التسوية','داخل موثق','خارج موثق','صافي الحركة الموثقة'],x.tender.map(r=>[accounts[r.account],money(r.inflow),money(r.outflow),money(r.net)]));$('statementExport').disabled=false;
 }
 async function through(b,name,date){
