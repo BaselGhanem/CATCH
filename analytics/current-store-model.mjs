@@ -9,7 +9,7 @@ function finish(r,valid=true){return {...r,net:valid?r.sales-r.returns:null,cogs
 export function currentStoreReport(state,{from,to,sku='',category=''}){
  let valid=state?.version===1&&['products','sales','returns'].every(k=>Array.isArray(state[k]));let issues=0;const bad=()=>{valid=false;issues++;};
  const products=new Map(),sales=new Map(),rows=new Map(),seenRet=new Set(),returnsBySale=new Map(),total=zero(),trend=new Map(),invoiceSet=new Set();
- if(!valid)return {valid:false,issues:1,total:finish(total,false),rows:[],products:[],trend:[],invoices:null,stock:null};
+ if(!valid)return {valid:false,issues:1,total:finish(total,false),rows:[],products:[],trend:[],invoices:null,stock:null,invoiceDetails:[]};
  for(const p of state.products){if(!key(p.id)||products.has(p.id)||!key(p.name)){bad();continue;}products.set(p.id,p);}
  const matched=id=>(!sku||id===sku)&&(!category||products.get(id)?.category===category);
  const within=d=>d>=from&&d<=to;
@@ -46,5 +46,10 @@ export function currentStoreReport(state,{from,to,sku='',category=''}){
   if(p.trackSerial){const avail=(p.units??[]).filter(x=>x.status==='متوفر');if(avail.length!==p.qty||new Set(avail.map(x=>x.serial)).size!==avail.length||avail.some(x=>money(x.cost)===null)){stockValid=false;continue;}stockValue+=avail.reduce((n,x)=>n+money(x.cost),0);}
   else{const c=money(p.cost);if(c===null)stockValid=false;else stockValue+=p.qty*c;}
  }
- return {valid,issues,total:finish(total,valid),rows:[...rows.values()].map(r=>finish(r,valid)).sort((a,b)=>(b.profit??0)-(a.profit??0)),products:[...products.values()].map(p=>({id:p.id,name:p.name,category:p.category??''})),trend:valid?[...trend].sort(([a],[b])=>a.localeCompare(b)):[],invoices:valid?invoiceSet.size:null,stock:stockValid?{qty:stockQty,value:stockValue}:null};
+ const invoiceDetails=valid?[...sales.values()].filter(({s,lines})=>within(s.date)&&[...lines.keys()].some(matched)).map(({s,lines,net})=>{
+  const returned=returnsBySale.get(s.id)?.total??0,paid=money(s.paid);
+  return {id:s.id,ref:key(s.ref)?s.ref:null,date:s.date,subtotal:money(s.subtotal),discount:money(s.discount),total:net,paid:paid!==null&&paid<=net?paid:null,method:key(s.method)?s.method:null,returned,
+   lines:[...lines.values()].map(({l,base})=>({name:key(l.name)?l.name:products.get(l.id)?.name??l.id,qty:l.qty,unit:money(l.unit),base}))};
+ }).sort((a,b)=>b.date.localeCompare(a.date)||String(a.ref??a.id).localeCompare(String(b.ref??b.id))):[];
+ return {valid,issues,total:finish(total,valid),invoiceDetails,rows:[...rows.values()].map(r=>finish(r,valid)).sort((a,b)=>(b.profit??0)-(a.profit??0)),products:[...products.values()].map(p=>({id:p.id,name:p.name,category:p.category??''})),trend:valid?[...trend].sort(([a],[b])=>a.localeCompare(b)):[],invoices:valid?invoiceSet.size:null,stock:stockValid?{qty:stockQty,value:stockValue}:null};
 }

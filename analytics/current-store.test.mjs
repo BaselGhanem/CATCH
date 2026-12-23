@@ -10,3 +10,37 @@ test('actual prior sale returns restore only recorded cost; damaged returns do n
 test('multiple product discount allocates exactly and filters use allocated totals',()=>{const q={...p,id:'q',name:'Other',cost:5,category:'Other'},sale={...s,subtotal:100,total:90,cost:25,items:[{id:'p',qty:1,unit:70,cost:20},{id:'q',qty:1,unit:30,cost:5}]};const st={...state,products:[p,q],sales:[sale]};const r=currentStoreReport(st,opts);assert.equal(r.rows.reduce((a,x)=>a+x.net,0),90000);assert.equal(currentStoreReport(st,{...opts,category:'Other'}).total.net,27000);});
 test('invalid references, duplicate receipt, source cost or schema suppress totals',()=>{for(const st of [{...state,sales:[s,s]},{...state,sales:[{...s,cost:20}]},{...state,returns:[{id:'r',date:s.date,saleId:'missing',total:1}]},{...state,version:2}]){const r=currentStoreReport(st,opts);assert.equal(r.valid,false);assert.equal(r.total.profit,null);}});
 test('existing store read is owner-only, active and server-backed; staff are not redirected to owner record',()=>{const js=readFileSync(new URL('./analytics.mjs',import.meta.url),'utf8');assert.match(js,/SINGLE_BRANCH_MODE&&m.role==='owner'/);assert.match(js,/if\(member\?\.role!=='owner'\|\|!member.active\)throw Error\('Denied'\);const snap=await fs.getDocFromServer\(fs.doc\(db,'demoWorkspaces','catchmobile'\)\)/);assert.match(js,/currentStoreMode=false;currentStoreData=null/);assert(!js.includes("setDoc("));});
+test('filtered archived invoice is whole original and does not invent tax or paid amount',()=>{
+ const p2={...p,id:'q',name:'Other',category:'Other'};
+ const multi={...s,subtotal:100,discount:10,total:90,cost:40,paid:80,method:'credit',items:[{id:'p',name:'Demo accessory',qty:1,unit:70,cost:20},{id:'q',name:'Other',qty:1,unit:30,cost:20}]};
+ const st={...state,products:[p,p2],sales:[multi]};
+ const report=currentStoreReport(st,{...opts,sku:'q'});
+ assert.equal(report.total.net,27000);
+ const [receipt]=report.invoiceDetails;
+ assert.equal(receipt.total,90000);
+ assert.equal(receipt.paid,80000);
+ assert.equal(receipt.discount,10000);
+ assert.equal(receipt.lines.length,2);
+ assert.equal(receipt.lines[0].base,70000);
+ assert.equal(receipt.method,'credit');
+ assert.equal(receipt.returned,0);
+ assert.equal(currentStoreReport(state,opts).invoiceDetails[0].paid,null);
+ assert.equal(currentStoreReport({...st,sales:[multi,multi]},opts).invoiceDetails.length,0);
+ assert.equal(currentStoreReport(st,{...opts,from:'2026-12-11'}).invoiceDetails.length,0);
+});
+test('historical invoice includes exact linked returns even outside selected sale-date range',()=>{
+ const ret={id:'r',ref:'RET-1',date:'2026-12-24',saleId:s.id,saleRef:s.ref,name:p.name,productId:p.id,qty:1,total:45,costRestored:20,restock:true};
+ const report=currentStoreReport({...state,returns:[ret]},opts);
+ assert(report.valid);
+ assert.equal(report.total.net,90000);
+ assert.equal(report.invoiceDetails[0].returned,45000);
+});
+test('archival copy is owner data only, text-rendered and read-only with tax qualification',()=>{
+ const ui=readFileSync(new URL('./current-store-ui.mjs',import.meta.url),'utf8');
+ assert.match(ui,/archived&&result.valid/);
+ assert.match(ui,/e.textContent=text/);
+ assert.match(ui,/Not a tax invoice or new sale/);
+ assert.match(ui,/archive-invoice-printing/);
+ assert(!ui.includes('innerHTML'));
+ assert(!ui.includes('setDoc('));
+});

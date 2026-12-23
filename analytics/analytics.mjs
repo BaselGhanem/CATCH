@@ -4,8 +4,8 @@ import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase
 import {getAuth,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import * as fs from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import {isCutoverMarker,matchesArchivedSource} from '../foundation/store-cutover.mjs?v=1';
-import {currentStoreReport} from './current-store-model.mjs?v=1';
-import {renderCurrentStore} from './current-store-ui.mjs?v=1';
+import {currentStoreReport} from './current-store-model.mjs?v=history-detail1';
+import {renderCurrentStore} from './current-store-ui.mjs?v=history-detail1';
 import {salesProfitability} from './profitability-model.mjs?v=1';
 import {renderProfitability} from './profitability-ui.mjs?v=1';
 import {recordedValuation} from './valuation-model.mjs?v=valuation1';
