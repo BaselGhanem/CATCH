@@ -17,8 +17,11 @@ python3 tests/factor-rule-doc-paths.py "$tmpdir/compound.rules" "$tmpdir/docs.ru
 python3 tests/factor-rule-schemas.py "$tmpdir/docs.rules" "$tmpdir/schemas.rules"
 python3 tests/factor-rule-accessors.py "$tmpdir/schemas.rules" "$tmpdir/accessors.rules"
 python3 tests/factor-rule-literal-lists.py "$tmpdir/accessors.rules" "$tmpdir/lists.rules"
-python3 tests/factor-rule-local-symbols.py "$tmpdir/lists.rules" "$tmpdir/local-symbols.rules"
+python3 tests/factor-rule-constant-lists.py "$tmpdir/lists.rules" "$tmpdir/constant-lists.rules"
+python3 tests/factor-rule-local-symbols.py "$tmpdir/constant-lists.rules" "$tmpdir/local-symbols.rules"
 python3 tests/factor-rule-strings.py "$tmpdir/local-symbols.rules" "$tmpdir/strings.rules"
 python3 tests/dedupe-rule-helpers.py "$tmpdir/strings.rules" "$tmpdir/dedupe.rules"
+python3 tests/verify-rule-lexical.py "$tmpdir/dedupe.rules"
 python3 tests/build-publish-rules.py "$tmpdir/dedupe.rules" firestore.publish.rules
+python3 tests/verify-rule-lexical.py firestore.publish.rules
 python3 tests/verify-publish-rules.py "$tmpdir/dedupe.rules" firestore.publish.rules

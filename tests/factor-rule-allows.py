@@ -28,6 +28,9 @@ def split(expr,op,strict=False):
  for x in cuts:parts.append(expr[start:x].strip());start=x+len(op)
  parts.append(expr[start:].strip());return parts
 def scan(pos,end,path):
+ # Keep each concrete lexical match instance separate, even when the full
+ # resource path equals a differently nested match elsewhere.
+ pos_scope=pos
  while pos<end:
   pos+=re.match(r'\s*',m[pos:]).end()
   if pos>=end:break
@@ -39,11 +42,11 @@ def scan(pos,end,path):
   else:
    a=re.match(r'allow\s+([\w, ]+)\s*:\s*if\s*',m[pos:]);assert a,(pos,m[pos:pos+50])
    e=m.index(';',pos,end);method=v.canonical(a[1]);expr=s[pos+a.end():e];terms=split(expr,'&&',True)
-   if terms and len(terms)>1:found[(path,method,v.canonical(terms[0]))].append((pos,e+1,terms))
+   if terms and len(terms)>1:found[(pos_scope,path,method,v.canonical(terms[0]))].append((pos,e+1,terms))
   pos=e+1
 found=collections.defaultdict(list);start=re.search(r'match\s*/databases/\{database\}/documents\s*\{',m).end();scan(start,close(start),'/databases/{database}/documents')
 trans=[];groups={}
-for (path,method,first),rows in found.items():
+for (scope_id,path,method,first),rows in found.items():
  if len(rows)<2 or any(x in path for x in ["/approvedReturns/","/returnIntents/","/returnBalances/"]):continue
  # common prefix (leave at least one suffix term per grant)
  k=0
