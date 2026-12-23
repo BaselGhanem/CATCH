@@ -1991,6 +1991,101 @@ service cloud.firestore {
       allow get, list: if drawerAccess(branchId) && cap('finance.read');
     }
 
+    // Exact approved supplier disbursement, allocated to one posted receipt.
+    function supPayAccess(b,write) {
+      let m = me();
+      let branch = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)).data;
+      return sparkRealBranch(b) && m.active == true && branch.active == true
+        && (m.role == 'owner' || (b in m.branchIds && m.permissions.hasAll(['branch.read','finance.read','purchase.read','cost.read'])
+          && (!write || 'finance.write' in m.permissions)));
+    }
+    function supPayRead(b) { return signed() && supPayAccess(b,false); }
+    function supPayWrite(b) { return signed() && supPayAccess(b,true); }
+    function supPayApproval(b,id) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/supplierPaymentApprovals/$(id);
+    }
+    function supPayIntent(b,id) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/supplierPaymentIntents/$(id);
+    }
+    function supPayReceipt(b,id) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/supplierPaymentReceipts/$(id);
+    }
+    function supPayBalance(b,id) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/supplierPaidBalances/$(id);
+    }
+    function supPayIntentShape(b,id,d) {
+      let source = get(procReceipt(b,d.receiptId)).data;
+      let approval = getAfter(supPayApproval(b,id)).data;
+      return d.keys().hasOnly(['reference','receiptId','supplierId','amount','method','reason','actor','at'])
+        && refId(d.reference) && d.reference.size() <= 80 && id == 'sup-' + d.reference
+        && refId(d.receiptId) && refId(d.supplierId) && d.supplierId == source.supplierId
+        && sparkMoney(d.amount) && d.amount > 0 && d.amount <= source.totalFils
+        && d.method in ['cash','card','cliq'] && note(d.reason)
+        && d.at == request.time && d.actor == request.auth.uid
+        && !exists(supPayApproval(b,id))
+        && approval.kind == 'supplier_payment' && approval.reference == id
+        && approval.reason == d.reason && approval.actor == d.actor && approval.status == 'pending'
+        && approval.at == request.time;
+    }
+    match /erp/catchmobile/branches/{branchId}/supplierPaymentIntents/{id} {
+      allow get: if supPayRead(branchId);
+      allow create: if supPayWrite(branchId) && refId(id) && supPayIntentShape(branchId,id,request.resource.data);
+      allow list, update, delete: if false;
+    }
+    function supPayApprovalNew(b,id,d) {
+      let p = supPayIntent(b,id);
+      let i = getAfter(p).data;
+      return !exists(p) && d.kind == 'supplier_payment' && d.reference == id
+        && d.keys().hasOnly(['kind','reference','reason','actor','at','status','decidedBy','decidedAt','decisionReason'])
+        && opened(d) && i.actor == d.actor && i.at == request.time && i.reason == d.reason;
+    }
+    match /erp/catchmobile/branches/{branchId}/supplierPaymentApprovals/{id} {
+      allow get, list: if supPayRead(branchId) && (resource.data.actor == request.auth.uid || owner());
+      allow create: if supPayWrite(branchId) && refId(id) && supPayApprovalNew(branchId,id,request.resource.data);
+      allow update: if supPayRead(branchId)
+        && decided(resource.data,request.resource.data,['approved','rejected','cancelled'])
+        && ((request.resource.data.status == 'cancelled' && resource.data.actor == request.auth.uid)
+          || (request.resource.data.status in ['approved','rejected'] && resource.data.actor != request.auth.uid && owner()));
+      allow delete: if false;
+    }
+    function supPayNet(b,receiptId) {
+      let source = get(procReceipt(b,receiptId)).data;
+      let p = prBalance(b,receiptId);
+      let returned = existsAfter(p) ? getAfter(p).data.qty : 0;
+      return source.totalFils - returned * source.costFils;
+    }
+    function supPayPost(b,id,d) {
+      let i = get(supPayIntent(b,id)).data;
+      let a = get(supPayApproval(b,id)).data;
+      let bal = getAfter(supPayBalance(b,d.receiptId)).data;
+      return d.keys().hasOnly(['reference','receiptId','supplierId','amount','method','actor','approvedBy','at'])
+        && d.reference == i.reference && d.receiptId == i.receiptId && d.supplierId == i.supplierId
+        && d.amount == i.amount && d.method == i.method && d.actor == i.actor && d.actor == request.auth.uid
+        && d.approvedBy == a.decidedBy && a.decidedBy != d.actor && a.decidedAt >= i.at
+        && a.kind == 'supplier_payment' && a.reference == id && a.actor == d.actor && a.status == 'approved'
+        && d.at == request.time && bal.at == request.time && bal.lastId == id
+        && bal.paid <= supPayNet(b,d.receiptId);
+    }
+    match /erp/catchmobile/branches/{branchId}/supplierPaymentReceipts/{id} {
+      allow get, list: if supPayRead(branchId);
+      allow create: if supPayWrite(branchId) && refId(id) && supPayPost(branchId,id,request.resource.data);
+      allow update, delete: if false;
+    }
+    function supPayBalanceShape(b,receiptId,old,d) {
+      let p = supPayReceipt(b,d.lastId);
+      let paid = getAfter(p).data;
+      return d.keys().hasOnly(['paid','lastId','at']) && d.paid is int && d.paid > 0
+        && refId(d.lastId) && d.at == request.time && !exists(p)
+        && paid.receiptId == receiptId && paid.actor == request.auth.uid && paid.at == request.time
+        && d.paid == old + paid.amount;
+    }
+    match /erp/catchmobile/branches/{branchId}/supplierPaidBalances/{id} {
+      allow get: if supPayRead(branchId);
+      allow create: if supPayWrite(branchId) && refId(id) && supPayBalanceShape(branchId,id,0,request.resource.data);
+      allow update: if supPayWrite(branchId) && refId(id) && supPayBalanceShape(branchId,id,resource.data.paid,request.resource.data);
+      allow list, delete: if false;
+    }
+
     match /{document=**} { allow read, write: if false; }
   }
 }

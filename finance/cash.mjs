@@ -38,13 +38,13 @@ export function bindCash({db,identity,can,run,notify}){
   if(!from?.toMillis)throw Error('وقت افتتاح الجلسة غير متاح.');
   const read=async k=>{const filters=[where('at','>=',from)];if(to)filters.push(where('at','<',to));const s=await getDocsFromServer(query(col(t.b,k),...filters,limit(501)));if(s.size>500)throw Error('اكثر من 500 سجل في '+k+'؛ لا يمكن عرض مطابقة ناقصة.');return s.docs.map(x=>x.data());};
   let data;
-  try{const [sales,collections,expenses,returns]=await Promise.all(['salesReceipts','installmentPayments','expenseReceipts','approvedReturns'].map(read));data=reconcile(d,{sales,collections,expenses,returns});}
+  try{const [sales,collections,expenses,returns,supplierPayments]=await Promise.all(['salesReceipts','installmentPayments','expenseReceipts','approvedReturns','supplierPaymentReceipts'].map(read));data=reconcile(d,{sales,collections,expenses,returns,supplierPayments});}
   catch(err){if(valid(t))$('cashEvidence').replaceChildren(el('p','لم تكتمل المطابقة؛ لا يتم اظهار رصيد ناقص. '+err.message));return;}
   if(!valid(t))return;selected=d;
   const card=$('cashEvidence');card.replaceChildren(el('h3','مطابقة '+(d.label??d.actor)),el('p',time(from)+' — '+(to?time(to):'الآن (مؤقت)')));
-  const wrap=el('div','');wrap.className='finance-table';const tbl=el('table','');const head=el('tr','');head.append(...['وسيلة الدفع','افتتاحي','فواتير','تحصيل اقساط','مصروفات','المتوقع من المصادر','المعدود','الفرق'].map(x=>el('th',x)));tbl.append(head);
-  for(const [k,label] of [['cash','نقد'],['card','بطاقة'],['cliq','CliQ']]){const r=el('tr','');r.append(...[label,k==='cash'?money(d.openingCash):'—',money(data.invoice[k]),money(data.payment[k]),money(data.outflows[k]),money(data.expected[k]),data.observed?money(data.observed[k]):'—',data.variance?money(data.variance[k]):'—'].map(x=>el('td',x)));tbl.append(r);}
-  wrap.append(tbl);card.append(wrap,el('p','عدد الفواتير '+data.counts.sales+' | التحصيل '+data.counts.collections+' | المصروفات '+data.counts.expenses+' | مردودات تنتظر اثبات التسوية '+money(data.refundReview)));
+  const wrap=el('div','');wrap.className='finance-table';const tbl=el('table','');const head=el('tr','');head.append(...['وسيلة الدفع','افتتاحي','فواتير','تحصيل اقساط','مصروفات','دفعات موردين','المتوقع من المصادر','المعدود','الفرق'].map(x=>el('th',x)));tbl.append(head);
+  for(const [k,label] of [['cash','نقد'],['card','بطاقة'],['cliq','CliQ']]){const r=el('tr','');r.append(...[label,k==='cash'?money(d.openingCash):'—',money(data.invoice[k]),money(data.payment[k]),money(data.outflows[k]-data.supplierOut[k]),money(data.supplierOut[k]),money(data.expected[k]),data.observed?money(data.observed[k]):'—',data.variance?money(data.variance[k]):'—'].map(x=>el('td',x)));tbl.append(r);}
+  wrap.append(tbl);card.append(wrap,el('p','عدد الفواتير '+data.counts.sales+' | التحصيل '+data.counts.collections+' | المصروفات '+data.counts.expenses+' | دفعات الموردين '+data.counts.supplierPayments+' | مردودات تنتظر اثبات التسوية '+money(data.refundReview)));
   card.append(el('p','الفرق مقارنة بالسجلات التي تحمل نفس منفذ العملية ووقت الجلسة. لا يخصم المردود قبل اثبات الدفع ولا يشمل تحويلات الصندوق او رسوم وتسويات البنك غير المسجلة. لا يمثل اغلاق دفتر الاستاذ.'));
   if(d.state==='closed'&&!d.reviewedBy&&d.actor!==t.uid&&can('reviewCash')){
    const btn=el('button','توثيق مراجعة الجرد');btn.onclick=()=>run(async()=>{
