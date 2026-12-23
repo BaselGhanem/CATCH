@@ -20,9 +20,14 @@ export function repairWarrantySummary(id,customerRef,intake,state,warranty,times
  if(!stamp(expiry))throw Error('تاريخ الكفالة غير صالح.');
  return {kind:'repair_warranty_summary',intakeId:id,productName:warranty.service,terms:warranty.terms,issuedAt:warranty.issuedAt,expiresAt:expiry,publishedAt};
 }
+// Half-hour capacity is one booking per branch; slot ID is canonical UTC milliseconds.
+export function appointmentSlotId(scheduledAt){
+ if(!stamp(scheduledAt)||scheduledAt.toMillis()%1800000!==0)throw Error('اختار بداية موعد عند الدقيقة 00 او 30.');
+ return String(scheduledAt.toMillis());
+}
 export function appointmentSummary(id,request,scheduledAt,now,publishedAt){
  if(!validReference(id)||request?.kind!=='appointment'||!stamp(scheduledAt)||scheduledAt.toMillis()<=now||scheduledAt.toMillis()>now+90*86400000)throw Error('اختر موعدا مستقبليا خلال 90 يوما مرتبطا بطلب موعد فعلي.');
- return {kind:'appointment_confirmation',requestId:id,status:'confirmed',scheduledAt,confirmedAt:publishedAt,cancelledAt:null,reason:null};
+ return {kind:'appointment_confirmation',requestId:id,status:'confirmed',scheduledAt,confirmedAt:publishedAt,cancelledAt:null,reason:null,slotId:appointmentSlotId(scheduledAt)};
 }
 export const escapeHtml=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function printableSummary(title,lines){

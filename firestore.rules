@@ -130,7 +130,9 @@ service cloud.firestore {
         }
       }
       match /{branchId}/repairTechnicianEvidence/{intakeId} {
-        allow get, list: if techAccess(branchId,true) || (techAccess(branchId,false) && resource.data.technicianUid == request.auth.uid);
+        allow get, list: if techAccess(branchId,true) || (techAccess(branchId,false) && resource.data.technicianUid == request.auth.uid)
+          || (active() && me().role == 'accountant' && scope(branchId) && activeBranch(branchId)
+             && me().permissions.hasAll(['branch.read','finance.read','payroll.review']));
         allow create: if techProof(branchId,intakeId,request.resource.data);
         allow update, delete: if false;
       }
@@ -641,6 +643,20 @@ service cloud.firestore {
         && note(request.resource.data.issue) && request.resource.data.state == 'received'
         && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time;
       allow update, delete: if false;
+      // Bounded private device photographs, not a general file store.
+      match /photos/{slot} {
+        function photoSlot() { return slot in ['front','back','after']; }
+        function photoShape(d) {
+          return d.keys().hasOnly(['image','actor','at']) && d.actor == request.auth.uid
+            && d.at == request.time && d.image is bytes && d.image.size() >= 100
+            && d.image.size() <= 80000 && d.image.toHexString().matches('^FFD8FFE000104A46494600[0-9A-F]+FFD9$');
+        }
+        allow get: if photoSlot() && sparkRealBranch(branchId) && intakeAccess('repair.read');
+        allow create: if photoSlot() && sparkRealBranch(branchId) && intakeAccess('repair.write')
+          && exists(/databases/$(database)/documents/erp/catchmobile/branches/$(branchId)/repairIntakes/$(id))
+          && photoShape(request.resource.data);
+        allow delete: if photoSlot() && sparkRealBranch(branchId) && owner() && activeBranch(branchId);
+      }
     }
     // Standing wholesale policy (suggestions only): immutable version and current SKU pointer.
     match /erp/catchmobile/branches {
@@ -2822,12 +2838,57 @@ service cloud.firestore {
       function payDraft(b,id) { return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/payrollDrafts/$(id); }
       function payLock(key) { return /databases/$(database)/documents/erp/catchmobile/payrollMonthLocks/$(key); }
       function payPeriod(m) { return m is string && m.matches('^20[0-9]{2}-(0[1-9]|1[0-2])$'); }
+      // One accrual per immutable delivered-repair source, paired to monotonic monthly head.
+      function riClaim(b,id) { return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/repairIncentiveClaims/$(id); }
+      function riHead(b,key) { return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/repairIncentiveMonths/$(key); }
+      function riMonth(t) {
+        let local = t + duration.value(3,'h');
+        return string(local.year())+'-'+(local.month()<10?'0':'')+string(local.month());
+      }
+      function riClaimValid(b,id,d) {
+        let e = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/repairTechnicianEvidence/$(id)).data;
+        let p = get(payProfile(d.employee)).data;
+        let key = d.employee+'_'+d.month;
+        let h = getAfter(riHead(b,key)).data;
+        return refId(d.employee) && payPeriod(d.month) && d.month == riMonth(e.deliveredAt)
+          && d.month < riMonth(request.time) && e.technicianUid == d.employee
+          && p.branch == b && p.mode == 'repair' && sparkMoney(d.jobRate) && d.jobRate == p.jobRate
+          && d == {'employee':e.technicianUid,'month':d.month,'jobRate':p.jobRate,'deliveredAt':e.deliveredAt,
+            'evidenceAt':e.at,'actor':request.auth.uid,'at':request.time}
+          && !existsAfter(payLock(key)) && h.lastId == id && h.updatedAt == request.time && h.jobRate == d.jobRate;
+      }
+      function riHeadValid(b,key,d,prior) {
+        let c = getAfter(riClaim(b,d.lastId)).data;
+        return refId(d.lastId) && !exists(riClaim(b,d.lastId)) && c.actor == request.auth.uid && c.at == request.time
+          && key == c.employee+'_'+c.month && d == {'employee':c.employee,'month':c.month,'jobRate':c.jobRate,
+            'jobs':prior+1,'total':(prior+1)*c.jobRate,'lastId':d.lastId,'updatedAt':request.time}
+          && d.jobs <= 10000 && sparkMoney(d.total);
+      }
+      function riBasis(b,d) {
+        let p = riHead(b,d.employee+'_'+d.month);
+        return d.month < riMonth(request.time) && d.get('repairSourceVersion',-1) == d.jobs
+          && (exists(p) ? (get(p).data.jobs == d.jobs && get(p).data.jobRate == d.jobRate && get(p).data.total == d.commission)
+            : d.jobs == 0 && d.commission == 0);
+      }
+      match /branches/{branchId}/repairIncentiveClaims/{intakeId} {
+        allow get,list: if payScope(branchId);
+        allow create: if owner() && payScope(branchId) && refId(intakeId) && riClaimValid(branchId,intakeId,request.resource.data);
+        allow update,delete: if false;
+      }
+      match /branches/{branchId}/repairIncentiveMonths/{key} {
+        allow get,list: if payScope(branchId);
+        allow create: if owner() && payScope(branchId) && riHeadValid(branchId,key,request.resource.data,0);
+        allow update: if owner() && payScope(branchId) && request.resource.data.jobRate == resource.data.jobRate
+          && riHeadValid(branchId,key,request.resource.data,resource.data.jobs);
+        allow delete: if false;
+      }
       function payInput(b,d) {
         let p = get(payProfile(d.employee)).data;
         let c = get(/databases/$(database)/documents/members/$(d.employee)).data;
-        return d.keys().hasOnly(['employee','employeeName','month','branch','mode','base','rateBps','jobRate','salesBasis','sold','returned','invoiceCount','returnCount','jobs','allowance','deduction','social','tax','commission','gross','net','evidence','actor','at','status','decidedBy','decidedAt','decisionReason'])
+        return d.keys().hasOnly(['employee','employeeName','month','branch','mode','base','rateBps','jobRate','salesBasis','sold','returned','invoiceCount','returnCount','jobs','allowance','deduction','social','tax','commission','gross','net','evidence','actor','at','status','decidedBy','decidedAt','decisionReason','repairSourceVersion'])
           && refId(d.employee) && d.employeeName == c.name && d.branch == b && p.branch == b && payPeriod(d.month)
-          && d.mode == p.mode && d.base == p.base && d.rateBps == p.rateBps && d.jobRate == p.jobRate
+          && d.mode == p.mode && d.base == p.base && d.rateBps == p.rateBps
+          && (d.mode == 'repair' ? riBasis(b,d) && (d.jobs > 0 || d.jobRate == p.jobRate) : d.jobRate == p.jobRate && !('repairSourceVersion' in d))
           && sparkMoney(d.sold) && sparkMoney(d.returned) && sparkMoney(d.salesBasis)
           && d.invoiceCount is int && d.invoiceCount >= 0 && d.invoiceCount <= 1000 && d.returnCount is int && d.returnCount >= 0 && d.returnCount <= 1000
           && d.jobs is int && d.jobs >= 0 && d.jobs <= 10000
@@ -2896,7 +2957,8 @@ service cloud.firestore {
         allow create: if owner() && payScope(branchId) && refId(id) && payInput(branchId,request.resource.data);
         allow update: if payScope(branchId) && resource.data.actor != request.auth.uid
           && decided(resource.data,request.resource.data,['approved','rejected'])
-          && (request.resource.data.status == 'rejected' || payApprove(branchId,id,request.resource.data));
+          && (request.resource.data.status == 'rejected' || (payApprove(branchId,id,request.resource.data)
+            && (resource.data.mode != 'repair' || riBasis(branchId,resource.data))));
         allow update: if owner() && resource.data.actor == request.auth.uid && decided(resource.data,request.resource.data,['cancelled']);
         allow delete: if false;
       }
@@ -3021,12 +3083,28 @@ service cloud.firestore {
           && d == {'kind':'repair_warranty_summary','intakeId':id,'productName':w.get('service',''),'terms':w.get('terms',''),
             'issuedAt':w.issuedAt,'expiresAt':w.issuedAt+duration.value(w.days,'d'),'publishedAt':request.time};
       }
+      function appointmentPath(b,u,id) {
+        return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/portalUsers/$(u)/appointments/$(id);
+      }
+      function appointmentSlotPath(b,s) {
+        return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/appointmentSlots/$(s);
+      }
+      function exactAppointmentSlot(d,s) {
+        return s == string(d.scheduledAt.toMillis()) && d.scheduledAt.toMillis() % 1800000 == 0
+          && d.scheduledAt.nanos() == 0;
+      }
+      function appointmentLockMatches(b,u,id,d) {
+        let p = appointmentSlotPath(b,d.slotId);
+        return exactAppointmentSlot(d,d.slotId) && !exists(p)
+          && getAfter(p).data == {'uid':u,'requestId':id,'scheduledAt':d.scheduledAt};
+      }
       function customerAppointment(b,u,id,d) {
         return refId(id) && get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/portalUsers/$(u)/inbox/$(id)).data.kind == 'appointment'
-          && d.keys().hasOnly(['kind','requestId','status','scheduledAt','confirmedAt','cancelledAt','reason'])
+          && d.keys().hasOnly(['kind','requestId','status','scheduledAt','confirmedAt','cancelledAt','reason','slotId'])
           && d.kind == 'appointment_confirmation' && d.requestId == id && d.status == 'confirmed'
           && d.scheduledAt is timestamp && d.scheduledAt > request.time && d.scheduledAt <= request.time+duration.value(90,'d')
-          && d.confirmedAt == request.time && d.cancelledAt == null && d.reason == null;
+          && d.confirmedAt == request.time && d.cancelledAt == null && d.reason == null
+          && appointmentLockMatches(b,u,id,d);
       }
       match /{b}/portalUsers/{u}/invoiceSummaries/{id} {
         allow get: if portalBoundCustomer(b,u);
@@ -3042,7 +3120,21 @@ service cloud.firestore {
         allow update: if portalBoundCustomer(b,u) && resource.data.kind == 'appointment_confirmation'
           && resource.data.status == 'confirmed' && request.resource.data.status == 'cancelled'
           && request.resource.data.cancelledAt == request.time && note(request.resource.data.reason)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','cancelledAt','reason']);
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','cancelledAt','reason'])
+          && (!('slotId' in resource.data) || !existsAfter(appointmentSlotPath(b,resource.data.slotId)));
+      }
+      match /{b}/appointmentSlots/{slot} {
+        allow get: if owner() && activeBranch(b);
+        allow create: if owner() && activeBranch(b)
+          && refId(request.resource.data.uid) && refId(request.resource.data.requestId)
+          && exactAppointmentSlot(request.resource.data,slot)
+          && !exists(appointmentPath(b,request.resource.data.uid,request.resource.data.requestId))
+          && getAfter(appointmentPath(b,request.resource.data.uid,request.resource.data.requestId)).data.slotId == slot
+          && getAfter(appointmentPath(b,request.resource.data.uid,request.resource.data.requestId)).data.status == 'confirmed';
+        allow delete: if owner() && activeBranch(b)
+          && get(appointmentPath(b,resource.data.uid,resource.data.requestId)).data.slotId == slot
+          && get(appointmentPath(b,resource.data.uid,resource.data.requestId)).data.status == 'confirmed'
+          && getAfter(appointmentPath(b,resource.data.uid,resource.data.requestId)).data.status == 'cancelled';
       }
     }
     // Repair billing and payment: exact accepted quote, independent payment approval, immutable receipts.

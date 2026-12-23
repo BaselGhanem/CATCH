@@ -1,7 +1,7 @@
 import {test,before,after} from 'node:test';
 import {readFileSync} from 'node:fs';
 import {initializeTestEnvironment,assertFails,assertSucceeds} from '@firebase/rules-unit-testing';
-import {doc,setDoc,updateDoc,getDoc,serverTimestamp,Timestamp} from 'firebase/firestore';
+import {doc,setDoc,updateDoc,getDoc,serverTimestamp,Timestamp,writeBatch,deleteDoc} from 'firebase/firestore';
 let env;
 const P=['erp','catchmobile','branches','b'];
 const ref=(db,...path)=>doc(db,...P,...path),projected=(db,u,k,id)=>ref(db,'portalUsers',u,k,id);
@@ -26,7 +26,9 @@ before(async()=>{
     seed(ref(db,'repairLifecycles','r1'),{state:'delivered'}),
     seed(ref(db,'repairServiceWarranties','r1'),{issuedAt:issued,service:'screen',terms:'terms',days:30}),
     seed(projected(db,'u1','inbox','req1'),{kind:'appointment',comment:'synthetic',at:issued}),
-    seed(projected(db,'u1','inbox','req2'),{kind:'feedback',comment:'synthetic',at:issued})
+    seed(projected(db,'u1','inbox','req2'),{kind:'feedback',comment:'synthetic',at:issued}),
+    seed(projected(db,'u2','inbox','req3'),{kind:'appointment',comment:'synthetic',at:issued}),
+    seed(projected(db,'u2','appointments','legacy'),{kind:'appointment_confirmation',requestId:'legacy',status:'confirmed',scheduledAt:issued,confirmedAt:issued,cancelledAt:null,reason:null})
   ]);
  });
 });
@@ -50,15 +52,30 @@ test('repair warranty only exact delivered customer, exact source terms/date',as
  await assertSucceeds(setDoc(projected(owner,'u1','warrantyStatus','r1'),w));
  await assertSucceeds(getDoc(projected(cust,'u1','warrantyStatus','r1')));
 });
-test('appointment is a real requested appointment, no unapproved or duplicate booking; cancellation preserves history',async()=>{
- const owner=db('owner1'),cust=db('u1'),a={kind:'appointment_confirmation',requestId:'req1',status:'confirmed',scheduledAt:Timestamp.fromMillis(Date.now()+86400000),confirmedAt:serverTimestamp(),cancelledAt:null,reason:null};
- const path=projected(owner,'u1','appointments','req1');
- await assertFails(setDoc(projected(owner,'u1','appointments','req2'),{...a,requestId:'req2'}));
- await assertFails(setDoc(projected(cust,'u1','appointments','req1'),a));
- await assertSucceeds(setDoc(path,a));
- await assertFails(setDoc(path,{...a,scheduledAt:Timestamp.fromMillis(Date.now()+2*86400000)}));
- await assertFails(updateDoc(projected(cust,'u1','appointments','req1'),{status:'cancelled',cancelledAt:serverTimestamp(),reason:'user'}));
- await assertSucceeds(updateDoc(path,{status:'cancelled',cancelledAt:serverTimestamp(),reason:'test'}));
+test('appointment slots are exact, atomic, owner only, single capacity across customers, and reusable only on cancellation',async()=>{
+ const owner=db('owner1'),cust=db('u1'),cash=db('cash1');
+ const ms=Math.ceil((Date.now()+86400000)/1800000)*1800000, slotId=String(ms);
+ const when=Timestamp.fromMillis(ms), data=id=>({kind:'appointment_confirmation',requestId:id,status:'confirmed',scheduledAt:when,confirmedAt:serverTimestamp(),cancelledAt:null,reason:null,slotId});
+ const path=projected(owner,'u1','appointments','req1'), other=projected(owner,'u2','appointments','req3'), lock=ref(owner,'appointmentSlots',slotId);
+ const pair=(db,u,id,when=Timestamp.fromMillis(ms),slot=slotId)=>{const batch=writeBatch(db);batch.set(projected(db,u,'appointments',id),{...data(id),scheduledAt:when,slotId:slot});batch.set(ref(db,'appointmentSlots',slot),{uid:u,requestId:id,scheduledAt:when});return batch.commit();};
+ await assertFails(setDoc(path,data('req1')));
+ await assertFails(setDoc(lock,{uid:'u1',requestId:'req1',scheduledAt:when}));
+ await assertFails(pair(cust,'u1','req1'));
+ await assertFails(pair(cash,'u1','req1'));
+ await assertFails(pair(owner,'u1','req2'));
+ await assertFails(pair(owner,'u1','req1',Timestamp.fromMillis(ms+1000),String(ms+1000)));
+ await assertFails(pair(owner,'u1','req1',when,'arbitrary'));
+ await assertSucceeds(pair(owner,'u1','req1'));
+ await assertFails(pair(owner,'u2','req3'));
+ await assertFails(pair(owner,'u1','req1'));
+ await assertFails(getDoc(ref(cust,'appointmentSlots',slotId)));
+ await assertFails(deleteDoc(lock));
+ const cancel={status:'cancelled',cancelledAt:serverTimestamp(),reason:'test'};
+ await assertFails(updateDoc(path,cancel));
+ const batch=writeBatch(owner);batch.update(path,cancel);batch.delete(lock);await assertSucceeds(batch.commit());
  await assertSucceeds(getDoc(projected(cust,'u1','appointments','req1')));
- await assertFails(setDoc(path,a));
+ await assertSucceeds(pair(owner,'u2','req3'));
+ const retry=writeBatch(owner);retry.update(path,cancel);retry.delete(lock);await assertFails(retry.commit());
+ await assertSucceeds(updateDoc(projected(owner,'u2','appointments','legacy'),cancel));
+ await assertFails(setDoc(path,data('req1')));
 });

@@ -1,3 +1,4 @@
+import {mountRepairPhotos} from './photos.mjs?v=photo1';
 import {mountInlineMaster} from '../shared/inline-master.mjs?v=inline1';
 import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {mountRepairCharge} from './charge.mjs?v=20261223-3';
@@ -56,6 +57,7 @@ async function fetchIntakes(c,id=''){
   const panel=el('div');r.append(panel);
   mountLifecycle({container:panel,fs,db,branch:c.branch,intakeId:x.id,uid:c.uid,write:c.write,lead:c.review,isCurrent:()=>ctx===c});
   const tech=el('div');r.append(tech);mountTechnician({container:tech,fs,db,branch:c.branch,intakeId:x.id,uid:c.uid,lead:c.review,owner:c.owner,isCurrent:()=>ctx===c});
+  const photos=el('div');r.append(photos);mountRepairPhotos({container:photos,fs,db,branch:c.branch,intakeId:x.id,uid:c.uid,write:c.write,owner:c.owner,isCurrent:()=>ctx===c});
   const parts=el('div');r.append(parts);
   mountRepairParts({container:parts,fs,db,branch:c.branch,intakeId:x.id,uid:c.uid,write:c.write,lead:c.review,owner:c.owner,masterMember:c.masterMember,pricing:c.pricing,isCurrent:()=>ctx===c});
   if(c.review&&c.write){

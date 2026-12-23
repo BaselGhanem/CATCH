@@ -5,7 +5,7 @@ import {bindRepairFinance} from './repair-finance.mjs?v=20261223-3';
 import {bindPlanning} from './planning.mjs';
 import {registeredTax} from './tax-evidence.mjs?v=basket3';
 import {bindReconciliation} from './reconciliation.mjs?v=20261223-4';
-import {bindPayroll} from './payroll.mjs';
+import {bindPayroll} from './payroll.mjs?v=service2';
 import {receivableAsOf,payableAsOf,periodStatement} from './statements.mjs?v=advanced1';
 import {bindSettlements} from './settlements.mjs';
 import {bindSupplier} from './supplier-payments.mjs?v=allocation1';

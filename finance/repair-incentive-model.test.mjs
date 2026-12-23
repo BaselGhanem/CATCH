@@ -1,0 +1,10 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {ammanMonth,eligibleRepairEvidence,repairIncentiveBasis} from './repair-incentive-model.mjs';
+const d=new Date('2026-10-31T21:01:00Z'),e=new Date('2026-11-01T08:00:00Z');
+const proof={id:'repair',technicianUid:'tech',deliveredAt:d,at:e};
+const claim={id:'repair',employee:'tech',month:'2026-11',jobRate:1000,deliveredAt:d,evidenceAt:e};
+const head={employee:'tech',month:'2026-11',jobRate:1000,jobs:1,total:1000,lastId:'repair'};
+const data={employee:'tech',month:'2026-11',evidence:[proof],claims:[claim],head,defaultRate:2000};
+test('Amman month is actual delivery, not proof recording date, and rate is frozen',()=>{assert.equal(ammanMonth(d),'2026-11');assert.equal(eligibleRepairEvidence([proof],'tech','2026-10').length,0);assert.deepEqual(repairIncentiveBasis(data),{jobs:1,jobRate:1000,repairSourceVersion:1,missing:[],eligible:[proof]});});
+test('no fake claims, duplicates or incorrect head; missing eligible proof is explicit',()=>{assert.throws(()=>repairIncentiveBasis({...data,claims:[claim,claim]}));assert.throws(()=>repairIncentiveBasis({...data,claims:[{...claim,employee:'other'}]}));assert.throws(()=>repairIncentiveBasis({...data,head:{...head,total:2000}}));assert.equal(repairIncentiveBasis({...data,claims:[],head:null}).missing.length,1);});
