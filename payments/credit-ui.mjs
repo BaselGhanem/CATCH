@@ -2,7 +2,7 @@ import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verif
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import {getFirestore,doc,collection,getDocFromServer,getDocsFromServer,query,orderBy,startAt,endAt,limit,runTransaction,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
-import {readQuote,requestCredit,postCredit} from './credit-store.mjs?v=advanced1';
+import {readQuote,requestCredit,postCredit} from './credit-store.mjs?v=credit-price1';
 import {termsOf,dueDate} from './installment-model.mjs?v=advanced1';
 const app=initializeApp({apiKey:'AIzaSyAkLxyX9UOCk7AwwMdGiZ8ITiR_rKrFfmA',authDomain:'catch-262b5.firebaseapp.com',projectId:'catch-262b5',appId:'1:596446097181:web:d54fac69ddafa0d9273bf4'}),auth=getAuth(app),db=getFirestore(app),google=new GoogleAuthProvider();
 const $=id=>document.getElementById(id),val=id=>$(id).value.trim(),status=t=>$('status').textContent=t;
@@ -26,20 +26,28 @@ function customRows(){
   }container.append(box);
  }
 }
+function pricingFields(reset=false){
+ const special=val('price-kind')!=='retail';$('special-price-fields').hidden=!special;
+ for(const id of ['special-price','price-reason']){$(id).disabled=!special;$(id).required=special;if(reset)$(id).value='';}
+ if(quote){$('retail-price').textContent='السعر الاعتيادي للوحدة: '+jod(quote.unitPrice)+' | ضريبة '+quote.taxBps/100+'%';$('special-price').max=((quote.unitPrice-1)/1000).toFixed(3);}
+}
 function enteredTerms(){
  const qty=$('qty').valueAsNumber,cash=amount('cash'),card=amount('card'),cliq=amount('cliq'),months=$('months').valueAsNumber;
- const total=quote.unitPrice*qty+Math.floor((qty*quote.unitPrice*quote.taxBps+5000)/10000),principal=total-cash-card-cliq;
+ const kind=val('price-kind'),special=kind!=='retail',unitPrice=special?amount('special-price'):quote.unitPrice;
+ const pricing=special?{priceKind:kind,retailPrice:quote.unitPrice,pricingReason:val('price-reason')}:{};
+ if(special&&(!['discount','wholesale'].includes(kind)||!Number.isSafeInteger(unitPrice)||unitPrice<1||unitPrice>=quote.unitPrice||!pricing.pricingReason))throw Error('ادخل سعرا خاصا اقل من السعر الاعتيادي وسبب طلبه.');
+ const tax=Math.floor((qty*unitPrice*quote.taxBps+5000)/10000),total=unitPrice*qty+tax,principal=total-cash-card-cliq;
  if(!Number.isInteger(qty)||qty<1||qty>Math.min(quote.available,999)||![cash,card,cliq].every(Number.isSafeInteger)||!Number.isSafeInteger(principal)||principal<months)throw Error('راجع مبلغ الدفعة الاولى والكمية.');
  const custom=val('schedule-mode')==='custom';
  const entries=custom?Array.from($('custom-terms').children).map(box=>{const [date,m]=box.querySelectorAll('input');const n=m.valueAsNumber,fils=Math.round(n*1000);if(!Number.isFinite(n)||Math.abs(n*1000-fils)>1e-5)throw Error('ادخل قيمة كل قسط بثلاث منازل عشرية او اقل.');return {due:dueDate(date.value),amount:fils};}):null;
  const firstDue=custom?entries[0]?.due:dueDate(val('due'));
  if(!firstDue||firstDue<=new Date())throw Error('موعد الاستحقاق الاول يجب ان يكون لاحقا.');
- const terms={qty,cash,card,cliq,principal,months,firstDue,...(custom?{custom:entries}:{})};termsOf(terms);return {...terms,total};
+ const terms={qty,cash,card,cliq,principal,months,firstDue,...(custom?{custom:entries}:{})};termsOf(terms);return {...terms,total,unitPrice,tax,...pricing};
 }
 function preview(){
- if(!quote)return;try{const x=enteredTerms();$('plan-summary').textContent='الفاتورة '+jod(x.total)+' | الدفعة الاولى '+jod(x.cash+x.card+x.cliq)+' | المتبقي '+jod(x.principal);displaySchedule($('plan-preview'),termsOf(x));}catch(e){$('plan-summary').textContent=e.message;$('plan-preview').replaceChildren();}
+ if(!quote)return;try{const x=enteredTerms();$('plan-summary').textContent='سعر الوحدة '+jod(x.unitPrice)+' | وفر قبل الضريبة '+jod((quote.unitPrice-x.unitPrice)*x.qty)+' | الضريبة '+jod(x.tax)+' | الفاتورة '+jod(x.total)+' | الدفعة الاولى '+jod(x.cash+x.card+x.cliq)+' | المتبقي '+jod(x.principal);displaySchedule($('plan-preview'),termsOf(x));}catch(e){$('plan-summary').textContent=e.message;$('plan-preview').replaceChildren();}
 }
-$('plan').addEventListener('input',e=>{if(['months','schedule-mode'].includes(e.target.id))customRows();preview();});
+$('plan').addEventListener('input',e=>{if(['months','schedule-mode'].includes(e.target.id))customRows();if(e.target.id==='price-kind')pricingFields();preview();});
 $('find-customer').onclick=()=>work(async current=>{
  const b=val('branch'),q=val('customer-search');if(!q||!branchOk(b))throw Error('ادخل بداية اسم العميل.');
  const snap=await getDocsFromServer(query(collection(db,'erp','catchmobile','branches',b,'crmContacts'),orderBy('displayName'),startAt(q),endAt(q+'\uf8ff'),limit(50)));
@@ -64,7 +72,7 @@ onAuthStateChanged(auth,async u=>{
 $('quote').onsubmit=e=>{e.preventDefault();work(async current=>{
  const b=val('branch'),sku=val('sku');if(!branchOk(b)||!safe(sku))throw Error('راجع الفرع والصنف.');
  const p=await readQuote(db,b,sku);if(!current()||val('branch')!==b)return;
- quote={b,...p};$('qty').max=String(Math.min(999,p.available));$('plan').hidden=false;customRows();preview();status(p.name+' | متاح '+p.available+' | '+jod(p.unitPrice)+' قبل الضريبة');
+ quote={b,...p};$('qty').max=String(Math.min(999,p.available));$('plan').hidden=false;$('price-kind').value='retail';pricingFields(true);customRows();preview();status(p.name+' | متاح '+p.available+' | '+jod(p.unitPrice)+' قبل الضريبة');
 });};
 $('plan').onsubmit=e=>{e.preventDefault();work(async current=>{
  if(!quote||val('branch')!==quote.b||val('sku')!==quote.sku)throw Error('حمل الصنف مرة ثانية.');
@@ -79,7 +87,7 @@ async function open(b,id,current){
  if(!x||review?.kind!=='installment_plan'||review.reference!==id)throw Error('معرف الطلب غير موجود او غير مرتبط بخطة.');
  opened={b,id,x,review};
  const list=termsOf(x);
- $('detail').textContent='عميل '+x.customerId+' | صنف '+x.sku+' × '+x.qty+' | دفعة '+jod(x.cash+x.card+x.cliq)+' | ذمة '+jod(x.principal)+' | '+x.months+' دفعة | '+({pending:'بانتظار المراجعة',approved:'معتمد',rejected:'مرفوض',cancelled:'ملغى'}[review.status]||'');
+ $('detail').textContent='عميل '+x.customerId+' | صنف '+x.sku+' × '+x.qty+' | دفعة '+jod(x.cash+x.card+x.cliq)+' | '+(x.priceKind==='wholesale'?'سعر جملة':x.priceKind==='discount'?'خصم خاص':'سعر اعتيادي')+' '+jod(x.unitPrice)+(x.priceKind?' بدل '+jod(x.retailPrice)+' | سبب '+x.pricingReason:'')+' | ذمة '+jod(x.principal)+' | '+x.months+' دفعة | '+({pending:'بانتظار المراجعة',approved:'معتمد',rejected:'مرفوض',cancelled:'ملغى'}[review.status]||'');
  displaySchedule($('approved-terms'),list);
  const reviewer=profile.role==='owner'||(profile.role==='branch_manager'&&profile.permissions?.includes('sales.approve'));
  $('decision').hidden=!(reviewer&&review.actor!==account.uid&&review.status==='pending');

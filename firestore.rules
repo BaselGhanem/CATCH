@@ -599,6 +599,53 @@ service cloud.firestore {
         && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time;
       allow update, delete: if false;
     }
+    // Standing wholesale policy (suggestions only): immutable version and current SKU pointer.
+    match /erp/catchmobile/branches {
+      function wpRead(b) {
+        return signed() && sparkRealBranch(b) && activeBranch(b) && (sparkSaleMember(b,me()) || (flowInBranch(b) && flowReviewer('sale_discount')));
+      }
+      function wpBasis(b,d) {
+        let branch = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)).data;
+        let product = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/catalog/$(d.sku)).data;
+        let retail = branch.pricing == 'independent'
+          ? get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/priceLists/$(d.sku)).data
+          : get(/databases/$(database)/documents/erp/catchmobile/centralPrices/$(d.sku)).data;
+        return branch.pricing in ['central','independent'] && product.get('active',true) == true
+          && retail.get('active',true) == true && retail.get('productId',d.sku) == d.sku
+          && retail.sellFils == d.retailPrice && retail.taxBps == d.taxBps
+          && (product.trackSerial == true ? d.costVersion == null
+            : product.trackSerial == false && wpFloor(b,d));
+      }
+      function wpFloor(b,d) {
+        let stock = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/inventory/$(d.sku)).data;
+        let cost = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/costVersions/$(d.costVersion)).data;
+        return refId(d.costVersion) && stock.productId == d.sku && stock.costVersion == d.costVersion
+          && cost.productId == d.sku && cost.get('serial',null) == null && sparkMoney(cost.costFils) && d.unitPrice >= cost.costFils;
+      }
+      function wpShape(b,d) {
+        return d.keys().hasOnly(['sku','version','unitPrice','retailPrice','taxBps','costVersion','active','actor','at'])
+          && refId(d.sku) && refId(d.version) && d.actor == request.auth.uid && d.at == request.time
+          && (d.active == true ? sparkMoney(d.unitPrice) && d.unitPrice > 0 && sparkMoney(d.retailPrice)
+            && d.unitPrice <= d.retailPrice && d.taxBps is int && d.taxBps >= 0 && d.taxBps <= 10000 && wpBasis(b,d)
+            : d.active == false && d.unitPrice == 0 && d.retailPrice == 0 && d.taxBps == 0 && d.costVersion == null);
+      }
+      match /{b}/wholesalePriceVersions/{id} {
+        allow get,list: if wpRead(b);
+        allow create: if owner() && sparkRealBranch(b) && activeBranch(b) && request.resource.data.version == id
+          && wpShape(b,request.resource.data)
+          && getAfter(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/wholesalePrices/$(request.resource.data.sku)).data == request.resource.data;
+        allow update,delete: if false;
+      }
+      match /{b}/wholesalePrices/{sku} {
+        allow get,list: if wpRead(b);
+        allow create,update: if owner() && sparkRealBranch(b) && activeBranch(b)
+          && request.resource.data.sku == sku && refId(request.resource.data.version)
+          && request.resource.data.at == request.time
+          && !exists(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/wholesalePriceVersions/$(request.resource.data.version))
+          && getAfter(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/wholesalePriceVersions/$(request.resource.data.version)).data == request.resource.data;
+        allow delete: if false;
+      }
+    }
     // Approved POS price quote: exact receipt identity, independent reviewer, real customer classification.
     match /erp/catchmobile/branches {
       function quoteMember(b) {
@@ -732,7 +779,7 @@ service cloud.firestore {
         let cost = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/costVersions/$(d.costVersion)).data;
         let gross = d.qty * d.unitPrice;
         return price.get('active',true) == true && price.get('productId',d.sku) == d.sku
-          && price.sellFils is int && (d.unitPrice == price.sellFils || (id != null && sparkApprovedPrice(b,id,d,price)))
+          && price.sellFils is int && (d.unitPrice == price.sellFils || (id != null && (d.get('format','') == 'spark-credit-v1' ? d.unitPrice < price.sellFils : sparkApprovedPrice(b,id,d,price))))
           && cost.productId == d.sku && cost.get('serial',null) == d.serial
           && sparkMoney(cost.costFils) && d.unitPrice >= cost.costFils
           && price.taxBps is int && price.taxBps >= 0 && price.taxBps <= 10000
@@ -857,7 +904,7 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['format','actor','at','sku','qty','serial','costVersion','number','unitPrice','tax','total','paid','creditId'])
           && request.resource.data.format == 'spark-credit-v1' && request.resource.data.actor == request.auth.uid
           && request.resource.data.at == request.time && request.resource.data.serial == null
-          && refId(request.resource.data.sku) && refId(request.resource.data.costVersion) && refId(request.resource.data.creditId)
+          && refId(request.resource.data.sku) && refId(request.resource.data.costVersion) && request.resource.data.creditId == id
           && request.resource.data.qty is int && request.resource.data.qty >= 1 && request.resource.data.qty <= 999
           && request.resource.data.number is int && request.resource.data.number >= 1
           && sparkMoney(request.resource.data.unitPrice) && sparkMoney(request.resource.data.tax) && sparkMoney(request.resource.data.total)
@@ -902,11 +949,18 @@ service cloud.firestore {
         return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/creditIntents/$(id);
       }
       function sparkCreditCan(b) { return signed() && sparkRealBranch(b) && activeBranch(b) && sparkSaleMember(b,me()); }
+      function sparkCreditRequestAccess(b) {
+        let m = me();
+        return signed() && sparkRealBranch(b) && get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)).data.active == true
+          && sparkSaleMember(b,m) && (m.role == 'owner' || 'customer.read' in m.permissions);
+      }
+
       function customInstallmentRow(l,n) {
-        return l[n].keys().hasOnly(['due','amount']) && sparkMoney(l[n].amount) && l[n].amount > 0
-          && l[n].due is timestamp
-          && l[n].due == timestamp.date(l[n].due.year(),l[n].due.month(),l[n].due.day()) + duration.value(9,'h')
-          && (n == 0 || l[n].due > l[n-1].due);
+        let row = l[n];
+        let due = row.due;
+        return row.keys().hasOnly(['due','amount']) && sparkMoney(row.amount) && row.amount > 0
+          && due is timestamp && due == timestamp.date(due.year(),due.month(),due.day()) + duration.value(9,'h')
+          && (n == 0 || due > l[n-1].due);
       }
       function customInstallmentTerms(d) {
         let l = d.get('custom',[]);
@@ -921,16 +975,45 @@ service cloud.firestore {
           && d.principal == l[0].amount + (l.size() < 2 ? 0 : l[1].amount) + (l.size() < 3 ? 0 : l[2].amount)
             + (l.size() < 4 ? 0 : l[3].amount) + (l.size() < 5 ? 0 : l[4].amount) + (l.size() < 6 ? 0 : l[5].amount));
       }
-      function sparkCreditShape(b,d) {
-        return d.keys().hasOnly(['customerId','sku','qty','unitPrice','taxBps','cash','card','cliq','principal','months','firstDue','custom','actor','at'])
+      // A credit receipt can use a lower price only through its mandatory new schedule,
+      // whose rule matches the independently approved intent and current source price/customer.
+      function creditPriceCurrent(b,d) {
+        let branch = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)).data;
+        let price = branch.pricing == 'independent'
+          ? get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/priceLists/$(d.sku)).data
+          : get(/databases/$(database)/documents/erp/catchmobile/centralPrices/$(d.sku)).data;
+        let customer = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/crmContacts/$(d.customerId)).data;
+        return branch.pricing in ['central','independent'] && price.get('active',true) == true
+          && price.get('productId',d.sku) == d.sku && price.taxBps == d.taxBps && customer.archived == false
+          && (!('priceKind' in d) ? (!('retailPrice' in d) && !('pricingReason' in d) && d.unitPrice == price.sellFils) :
+            d.priceKind in ['discount','wholesale'] && d.retailPrice == price.sellFils && d.unitPrice < d.retailPrice
+            && d.pricingReason is string && d.pricingReason.size() > 0 && d.pricingReason.size() <= 300
+            && (d.priceKind == 'discount' || customer.get('wholesale',false) == true));
+      }
+      function creditTermsProof(b,id) {
+        return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/creditTermsProofs/$(id);
+      }
+      function creditTermsValid(b,id,d) {
+        let proof = getAfter(creditTermsProof(b,id)).data;
+        return d.scheduleProof == true && 'custom' in d && proof.actor == d.actor && proof.at == request.time;
+      }
+      function creditTermsProofValid(b,id,d) {
+        let p = sparkCreditIntent(b,id);
+        let i = getAfter(p).data;
+        return d.keys().hasOnly(['actor','at']) && d.actor == request.auth.uid && d.at == request.time
+          && !exists(p) && i.actor == d.actor && i.at == request.time && i.scheduleProof == true
+          && 'custom' in i && customInstallmentTerms(i);
+      }
+      function sparkCreditShape(b,id,d) {
+        return d.keys().hasOnly(['customerId','sku','qty','unitPrice','taxBps','cash','card','cliq','principal','months','firstDue','custom','priceKind','retailPrice','pricingReason','scheduleProof','actor','at'])
           && refId(d.customerId) && refId(d.sku) && d.actor == request.auth.uid && d.at == request.time
           && d.qty is int && d.qty >= 1 && d.qty <= 999
           && sparkMoney(d.unitPrice) && d.unitPrice > 0 && d.taxBps is int && d.taxBps >= 0 && d.taxBps <= 10000
           && sparkMoney(d.cash) && sparkMoney(d.card) && sparkMoney(d.cliq) && sparkMoney(d.principal)
           && d.months is int && d.months >= 1 && d.months <= 36 && d.principal >= d.months
           && d.principal == d.qty * d.unitPrice + int((d.qty * d.unitPrice * d.taxBps + 5000) / 10000) - d.cash - d.card - d.cliq
-          && d.firstDue is timestamp && d.firstDue > request.time && d.firstDue <= request.time + duration.value(366,'d') && customInstallmentTerms(d)
-          && get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/crmContacts/$(d.customerId)).data.archived == false;
+          && d.firstDue is timestamp && d.firstDue > request.time && d.firstDue <= request.time + duration.value(366,'d') && ('scheduleProof' in d ? creditTermsValid(b,id,d) : customInstallmentTerms(d))
+          && creditPriceCurrent(b,d);
       }
       function sparkCreditApproved(b,id,i) {
         let a = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/operationRequests/$(id)).data;
@@ -942,7 +1025,7 @@ service cloud.firestore {
         let p = sparkSale(b,d.receiptId);
         let sale = getAfter(p).data;
         return d.at == request.time && d.actor == request.auth.uid && d.actor == i.actor
-          && i.firstDue > request.time && sparkCreditApproved(b,id,i)
+          && i.firstDue > request.time && sparkCreditApproved(b,id,i) && creditPriceCurrent(b,i)
           && !exists(p) && sale.format == 'spark-credit-v1' && sale.at == request.time && sale.creditId == id && sale.actor == d.actor
           && i.customerId == d.customerId && i.months == d.months && i.firstDue == d.firstDue && i.principal == d.principal && i.get('custom',[]) == d.get('custom',[]) && (('custom' in i) == ('custom' in d))
           && i.sku == sale.sku && i.qty == sale.qty && i.unitPrice == sale.unitPrice && sale.serial == null
@@ -950,17 +1033,21 @@ service cloud.firestore {
           && sale.tax == int((sale.qty * i.unitPrice * i.taxBps + 5000) / 10000)
           && i.principal == sale.total - sale.paid.cash - sale.paid.card - sale.paid.cliq;
       }
+      match /{branchId}/creditTermsProofs/{id} {
+        allow create: if signed() && sparkRealBranch(branchId) && refId(id) && creditTermsProofValid(branchId,id,request.resource.data);
+        allow get, list, update, delete: if false;
+      }
       match /{branchId}/creditIntents/{id} {
         allow get, list: if (flowInBranch(branchId) && flowReviewer('installment_plan'))
           || (sparkCreditCan(branchId) && resource.data.actor == request.auth.uid);
-        allow create: if sparkCreditCan(branchId) && cap('customer.read') && refId(id) && sparkCreditShape(branchId,request.resource.data);
+        allow create: if sparkCreditRequestAccess(branchId) && refId(id) && sparkCreditShape(branchId,id,request.resource.data);
         allow update, delete: if false;
       }
       match /{branchId}/installmentSchedules/{id} {
         allow get: if sparkCreditCan(branchId) && (resource == null || resource.data.actor == request.auth.uid);
         allow create: if signed() && sparkRealBranch(branchId) && refId(id)
           && request.resource.data.keys().hasOnly(['receiptId','customerId','principal','months','firstDue','custom','actor','at','state'])
-          && refId(request.resource.data.receiptId) && request.resource.data.state == 'open'
+          && request.resource.data.receiptId == id && request.resource.data.state == 'open'
           && sparkCreditMatches(branchId,id,request.resource.data);
         allow update, delete: if false;
       }

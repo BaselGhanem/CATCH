@@ -1,14 +1,15 @@
 import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {postSparkBranchSale} from './branch-spark-store.mjs?v=pricing4';
 import {allocateInvoiceDiscount,quoteBasket,quoteLines} from './quote-model.mjs?v=pricing4';
+import {matchingWholesaleRate,wholesaleVersion} from './wholesale-model.mjs?v=wholesale1';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
-import {getFirestore,doc,collection,query,where,limit,orderBy,documentId,startAfter,getDocFromServer,getDocsFromServer,setDoc,updateDoc,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
+import {getFirestore,doc,collection,query,where,limit,orderBy,documentId,startAfter,getDocFromServer,getDocsFromServer,setDoc,updateDoc,writeBatch,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 const app=initializeApp({apiKey:'AIzaSyAkLxyX9UOCk7AwwMdGiZ8ITiR_rKrFfmA',authDomain:'catch-262b5.firebaseapp.com',projectId:'catch-262b5',appId:'1:596446097181:web:d54fac69ddafa0d9273bf4'}),auth=getAuth(app),db=getFirestore(app);
 const provider=new GoogleAuthProvider();provider.setCustomParameters({prompt:'select_account'});
 const $=id=>document.getElementById(id), e=(tag,txt)=>{const n=document.createElement(tag);if(txt!=null)n.textContent=txt;return n;};
 const methods=['cash','card','cliq'],money=n=>(n/1000).toFixed(3)+' د.ا';
-let account=null,profile=null,branch=null,state=[],cart=new Map(),generation=0,pending=null,busy=false,online=false,newRules=false,quoteSelected=null,wholesaleCustomers=[];
+let account=null,profile=null,branch=null,state=[],cart=new Map(),generation=0,pending=null,busy=false,online=false,newRules=false,quoteSelected=null,wholesaleCustomers=[],wholesaleRates=new Map(),wholesaleReady=false,lastQuoteMode=null;
 const status=t=>$('status').textContent=t;
 const root=['erp','catchmobile'],col=(...p)=>collection(db,...root,...p),ref=(...p)=>doc(db,...root,...p);
 const goodBranch=s=>/^[A-Za-z0-9_-]{1,40}$/.test(s)&&s!=='.'&&s!=='..'&&!s.startsWith('pos-test-');
@@ -99,7 +100,7 @@ function renderBasket(){
 }
 async function loadBranch(id){
  if(!goodBranch(id)||!account||!profile)return;
- const g=++generation;branch=null;pending=null;quoteSelected=null;state=[];cart=new Map();for(const k of methods)$(k).value='0';$('workspace').hidden=true;$('receipts').replaceChildren();status('جاري تحميل بيانات المخزون الفعلي…');
+ const g=++generation;branch=null;pending=null;quoteSelected=null;state=[];cart=new Map();wholesaleRates=new Map();wholesaleReady=false;lastQuoteMode=null;for(const k of methods)$(k).value='0';$('workspace').hidden=true;$('receipts').replaceChildren();status('جاري تحميل بيانات المخزون الفعلي…');
  try{
   const b=await getDocFromServer(ref('branches',id));if(!b.exists()||b.data().active!==true)throw Error('الفرع غير متاح.');
   const [inv,catalog,pricing,ready,bundleReady]=await Promise.all([
@@ -109,7 +110,7 @@ async function loadBranch(id){
   if(generation!==g)return;
   const products=new Map(catalog.map(x=>[x.id,x])),prices=new Map(pricing.map(x=>[x.productId||x.id,x]));
   state=inv.flatMap(i=>{const p=products.get(i.productId),r=prices.get(i.productId);if(!p||p.active===false||!Number.isSafeInteger(i.qty))return [];
-   return [{id:i.productId,sku:p.sku,barcode:p.barcode,name:p.name??i.productId,qty:i.qty,trackSerial:p.trackSerial===true,
+   return [{id:i.productId,sku:p.sku,barcode:p.barcode,name:p.name??i.productId,qty:i.qty,costVersion:i.costVersion,trackSerial:p.trackSerial===true,
      price:r?.active===false?null:(Number.isSafeInteger(r?.sellFils)&&r.sellFils>=0&&r.sellFils<=1e9?r.sellFils:null),taxBps:Number.isSafeInteger(r?.taxBps)&&(r?.taxBps)>=0&&(r?.taxBps)<=10000?(r?.taxBps):null}];});
   state.sort((a,b)=>a.name.localeCompare(b.name,'ar'));branch={id,name:b.data().name||id,pricing:b.data().pricing};online=ready;newRules=bundleReady;
   try{pending=JSON.parse(localStorage.getItem(key())||'null');}catch{throw Error('تعذر استعادة معرف فاتورة سابقة؛ راجع البيانات قبل تسجيل فاتورة جديدة.');}$('workspace').hidden=false;$('load-receipts').disabled=!(profile.role==='owner'||profile.permissions?.includes('sales.read'));status('مخزون فرع '+(b.data().name||id));renderProducts();renderBasket();await setupQuotes(g);
@@ -200,16 +201,76 @@ function showQuotePreview(){
  }catch(x){$('quote-retail').textContent=x.message;}
 }
 function renderQuoteDraft(){
- const mode=$('quote-kind').value,box=$('quote-lines'),old=new Map([...box.querySelectorAll('input')].map(i=>[i.dataset.sku,i.value]));
+ const mode=$('quote-kind').value,box=$('quote-lines'),old=lastQuoteMode===mode?new Map([...box.querySelectorAll('input')].map(i=>[i.dataset.sku,i.value])):new Map();
+ lastQuoteMode=mode;
  box.replaceChildren();
  $('quote-submit').disabled=!cart.size||!!quoteSelected||!!pending||busy;
  for(const [i,l] of cartQuoteLines().entries()){
   const row=e('div'),p=state.find(p=>p.id===l.sku),label=e('label','سعر الوحدة النهائي قبل الضريبة (د.ا)'),input=e('input');
   row.className='branch-row';row.append(e('strong',(p?.name??l.sku)+' | '+l.qty+' وحدة'+(l.serial?' | '+l.serial:'')),e('small','التجزئة '+money(l.retailPrice)+' | ضريبة '+l.taxBps/100+'%'));
-  input.id='quote-unit-'+i;input.dataset.sku=l.sku;input.type='number';input.step='0.001';input.min='0.001';input.max=String(l.retailPrice/1000);input.value=old.get(l.sku)??String(l.retailPrice/1000);input.required=mode!=='invoice';input.disabled=mode==='invoice';input.oninput=showQuotePreview;label.hidden=mode==='invoice';label.append(input);row.append(label);box.append(row);
+  input.id='quote-unit-'+i;input.dataset.sku=l.sku;input.type='number';input.step='0.001';input.min='0.001';input.max=String(l.retailPrice/1000);const rate=wholesaleRates.get(l.sku),suggest=mode==='wholesale'&&matchingWholesaleRate(rate,p)?rate.unitPrice:null;
+  input.value=old.get(l.sku)??String((suggest??l.retailPrice)/1000);
+  if(mode==='wholesale')row.append(e('small',suggest!=null?'سعر الجملة المقترح: '+money(suggest)+' | قابل للتفاوض عبر الموافقة':rate?.active?'تسعيرة الجملة تحتاج تحديث المالك؛ يمكن طلب سعر مستقل':'لا توجد تسعيرة جملة ثابتة؛ يمكن طلب سعر مستقل'));input.required=mode!=='invoice';input.disabled=mode==='invoice';input.oninput=showQuotePreview;label.hidden=mode==='invoice';label.append(input);row.append(label);box.append(row);
  }
  showQuotePreview();
 }
+const wpDoc=(kind,id)=>ref('branches',branch.id,kind,id);
+function wpEditor(){
+ const sku=$('wp-sku').value,p=state.find(x=>x.id===sku),r=wholesaleRates.get(sku),valid=matchingWholesaleRate(r,p);
+ $('wp-price').value=r?.active?String(r.unitPrice/1000):'';
+ $('wp-save').disabled=!wholesaleReady||!p||p.price==null||p.taxBps==null;
+ $('wp-retire').disabled=!wholesaleReady||!r?.active;
+ $('wp-history').disabled=!wholesaleReady||!sku;
+ $('wp-status').textContent=p?'التجزئة '+money(p.price??0)+' | '+(valid?'سعر جملة فعال: '+money(r.unitPrice):r?.active?'السعر يحتاج تحديث':'لا يوجد سعر فعال')+(p.trackSerial?' | تكلفة الجهاز الفعلية تتحقق عند الترحيل.':''):'الصنف غير فعال او غير موجود.';
+ $('wp-versions').replaceChildren();
+}
+async function loadWholesaleRates(g){
+ wholesaleReady=false;wholesaleRates=new Map();
+ $('wholesale-policy').hidden=profile?.role!=='owner';
+ if(!postingMember()&&!quoteReview())return;
+ try{
+  const rates=await readAll(col('branches',branch.id,'wholesalePrices'));
+  if(g!==generation)return;
+  wholesaleRates=new Map(rates.map(x=>[x.sku,x]));wholesaleReady=true;
+ }catch(err){if(g===generation)$('wp-status').textContent='تعذر تحميل قائمة الجملة؛ لا تتغير الاسعار. راجع نشر القواعد.';return;}
+ if(profile.role==='owner'){
+  const previous=$('wp-sku').value;
+  const options=new Map(state.filter(p=>p.price!=null&&p.taxBps!=null).map(p=>[p.id,p.name]));
+  for(const r of wholesaleRates.values())if(!options.has(r.sku))options.set(r.sku,r.sku+' (غير فعال)');
+  $('wp-sku').replaceChildren(new Option('اختر الصنف',''),...[...options].map(([id,name])=>new Option(name,id)));
+  if(options.has(previous))$('wp-sku').value=previous;
+  wpEditor();
+ }
+}
+async function saveWholesale(active){
+ if(!branch||busy||!wholesaleReady||profile?.role!=='owner')return;
+ const g=generation,sku=$('wp-sku').value,p=state.find(x=>x.id===sku),version=crypto.randomUUID();
+ try{
+  const record=wholesaleVersion({product:p,sku,version,unitPrice:active?moneyValue($('wp-price').valueAsNumber):0,active,actor:account.uid,at:serverTimestamp()});
+  busy=true;const batch=writeBatch(db);
+  batch.set(wpDoc('wholesalePriceVersions',version),record);
+  batch.set(wpDoc('wholesalePrices',sku),record);
+  await batch.commit();
+  if(g===generation){await loadWholesaleRates(g);status(active?'تم حفظ نسخة سعر الجملة دون تغيير التجزئة.':'تم ايقاف سعر الجملة وحفظ سجله.');}
+ }catch(x){if(g===generation)$('wp-status').textContent=x.code==='permission-denied'?'لم يحفظ السعر. راجع الحد الادنى للتكلفة والسعر والضريبة الحاليين والصلاحية.':x.message;}
+ finally{busy=false;}
+}
+$('wp-sku').onchange=wpEditor;
+$('wp-form').onsubmit=x=>{x.preventDefault();saveWholesale(true);};
+$('wp-retire').onclick=()=>{if(confirm('ايقاف اقتراح سعر الجملة لهذا الصنف؟ لا تتغير الفواتير او الاسعار السابقة.'))saveWholesale(false);};
+$('wp-refresh').onclick=async()=>{if(branch&&!busy){await loadWholesaleRates(generation);lastQuoteMode=null;renderQuoteDraft();}};
+$('wp-history').onclick=async()=>{
+ if(!branch||busy||!wholesaleReady||profile?.role!=='owner')return;
+ const g=generation,sku=$('wp-sku').value,box=$('wp-versions');
+ try{
+  box.replaceChildren(e('p','جار تحميل سجل الاسعار…'));
+  const rows=await getDocsFromServer(query(col('branches',branch.id,'wholesalePriceVersions'),where('sku','==',sku),limit(100)));
+  if(g!==generation||sku!==$('wp-sku').value)return;
+  const records=rows.docs.map(x=>x.data()).sort((a,b)=>(b.at?.seconds??0)-(a.at?.seconds??0));
+  box.replaceChildren(e('p',records.length?'عرض '+records.length+' نسخة'+(records.length===100?' (حد العرض الحالي)':''):'لا يوجد سجل سابق.'));
+  for(const r of records)box.append(e('p',(r.at?.toDate?.().toLocaleString('ar-JO')??'')+' | '+(r.active?money(r.unitPrice):'موقوف')+' | '+r.version));
+ }catch(x){if(g===generation)box.replaceChildren(e('p','تعذر تحميل السجل.'));}
+};
 async function setupQuotes(g){
  $('quote-panel').hidden=!postingMember()&&!quoteReview();$('quote-create').hidden=!online;
  $('quote-list').replaceChildren();wholesaleCustomers=[];
@@ -221,7 +282,7 @@ async function setupQuotes(g){
    wholesaleCustomers=rows.filter(c=>c.wholesale===true&&!c.archived);$('quote-customer').append(...wholesaleCustomers.map(c=>new Option(c.displayName,c.id)));
   }catch(x){if(g!==generation)return;}
  }
- quoteForm();
+ await loadWholesaleRates(g);if(g!==generation)return;lastQuoteMode=null;quoteForm();
 }
 $('quote-kind').onchange=quoteForm;$('invoice-discount').oninput=showQuotePreview;
 $('quote-create').onsubmit=async ev=>{
@@ -246,7 +307,7 @@ async function refreshQuotes(){
    const q={...shot.data(),id:shot.id},lines=quoteLines(q),row=e('div');row.className='branch-row';
    const customer=wholesaleCustomers.find(c=>c.id===q.customerId);
    row.append(e('strong',(q.kind==='wholesale'?'جملة':q.allocation==='invoice'?'خصم فاتورة':'خصم اصناف')+' | '+q.status));
-   for(const l of lines)row.append(e('p',(state.find(p=>p.id===l.sku)?.name??l.sku)+' | '+l.qty+' وحدة | التجزئة '+money(l.retailPrice)+' | المعتمد '+money(l.unitPrice)+' | ضريبة '+l.taxBps/100+'%'+(l.serial?' | '+l.serial:'')));
+   for(const l of lines)row.append(e('p',(state.find(p=>p.id===l.sku)?.name??l.sku)+' | '+l.qty+' وحدة | التجزئة '+money(l.retailPrice)+' | المعتمد '+money(l.unitPrice)+' | ضريبة '+l.taxBps/100+'%'+(l.serial?' | '+l.serial:'')+(q.kind==='wholesale'&&matchingWholesaleRate(wholesaleRates.get(l.sku),state.find(p=>p.id===l.sku))?' | سعر القائمة الحالي '+money(wholesaleRates.get(l.sku).unitPrice):'')));
    row.append(e('p',q.reason+(q.customerId?' | عميل الجملة: '+(customer?.displayName??q.customerId):'')+' | مرجع: '+q.id));
    const fresh=()=>lines.every(l=>{const p=state.find(p=>p.id===l.sku);return p&&p.price===l.retailPrice&&p.taxBps===l.taxBps&&p.trackSerial===(l.serial!==null)&&p.qty>=l.qty;});
    if(q.status==='pending'&&quoteReview()&&q.actor!==account.uid){
