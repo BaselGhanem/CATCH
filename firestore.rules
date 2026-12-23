@@ -2111,6 +2111,36 @@ service cloud.firestore {
         && sale.paid.cash + sale.paid.card + sale.paid.cliq == sale.total
         && sale.paid[d.from] == sale.total && d.amount <= sale.total;
     }
+    function mixedBalance(b,sid) {
+      return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/mixedRefundBalances/$(sid);
+    }
+    function mixAmounts(x) {
+      return x is map && x.keys().hasOnly(['cash','card','cliq'])
+        && sparkMoney(x.cash) && sparkMoney(x.card) && sparkMoney(x.cliq);
+    }
+    function mixMultiSale(s) {
+      return s.format in ['spark-v1','spark-v2'] && sparkMoney(s.total)
+        && mixAmounts(s.paid) && s.paid.cash+s.paid.card+s.paid.cliq == s.total
+        && ((s.paid.cash > 0 && s.paid.card > 0) || (s.paid.cash > 0 && s.paid.cliq > 0) || (s.paid.card > 0 && s.paid.cliq > 0));
+    }
+    function mixPaidBefore(b,sid) {
+      let p = mixedBalance(b,sid);
+      return exists(p) ? get(p).data.paid : {'cash':0,'card':0,'cliq':0};
+    }
+    function mixWithin(old,a,paid) {
+      return mixAmounts(old) && mixAmounts(a)
+        && old.cash+a.cash <= paid.cash && old.card+a.card <= paid.card && old.cliq+a.cliq <= paid.cliq;
+    }
+    function mixedTerms(b,d) {
+      let r = get(opReturnDoc(b,d.sourceId)).data;
+      let sale = get(sparkSale(b,d.saleId)).data;
+      let prior = mixPaidBefore(b,d.saleId);
+      return refId(d.sourceId) && refId(d.saleId) && r.format == 'return-spark-v1' && r.saleId == d.saleId
+        && r.total == d.amount && r.saleNumber == sale.number && mixMultiSale(sale)
+        && d.from == 'mixed' && d.to == 'customer' && mixAmounts(d.allocation)
+        && d.allocation.cash+d.allocation.card+d.allocation.cliq == d.amount
+        && mixWithin(prior,d.allocation,sale.paid);
+    }
     function settleTerms(b,d) {
       return sparkMoney(d.amount) && d.amount > 0 &&
         ((d.kind == 'refund' && settleRefundTerms(b,d))
@@ -2120,9 +2150,12 @@ service cloud.firestore {
     function settleIntentNew(b,id,d) {
       let p = settleApproval(b,id);
       let q = getAfter(p).data;
-      return d.keys().hasOnly(['kind','sourceId','amount','from','to','reason','actor','at'])
-        && id.size() <= 100 && settleTerms(b,d)
-        && (d.kind != 'refund' || !exists(refundLock(b,d.sourceId)))
+      return ((d.kind == 'refund_mixed'
+          && d.keys().hasOnly(['kind','sourceId','saleId','amount','from','to','allocation','reason','actor','at'])
+          && sparkMoney(d.amount) && d.amount > 0 && mixedTerms(b,d) && !exists(refundLock(b,d.sourceId)))
+        || (d.kind != 'refund_mixed' && d.keys().hasOnly(['kind','sourceId','amount','from','to','reason','actor','at'])
+          && settleTerms(b,d) && (d.kind != 'refund' || !exists(refundLock(b,d.sourceId)))))
+        && id.size() <= 100
         && note(d.reason) && d.actor == request.auth.uid && d.at == request.time
         && !exists(p) && q.kind == d.kind && q.actor == d.actor && q.reference == id
         && q.reason == d.reason && q.status == 'pending' && q.at == request.time;
@@ -2135,7 +2168,7 @@ service cloud.firestore {
     function settleApprovalNew(b,id,d) {
       let p = settleIntent(b,id);
       let i = getAfter(p).data;
-      return !exists(p) && d.kind in ['refund','transfer'] && d.kind == i.kind
+      return !exists(p) && d.kind in ['refund','refund_mixed','transfer'] && d.kind == i.kind
         && d.reference == id && d.keys().hasOnly(['kind','reference','reason','actor','at','status','decidedBy','decidedAt','decisionReason'])
         && opened(d) && i.actor == d.actor && i.at == request.time && i.reason == d.reason;
     }
@@ -2163,16 +2196,47 @@ service cloud.firestore {
         && a.kind == d.kind && a.reference == id && a.actor == i.actor && a.status == 'approved'
         && d.at == request.time && (d.kind != 'refund' || settleLockPaired(b,id,d.sourceId));
     }
+    function mixedPost(b,id,d) {
+      let i = get(settleIntent(b,id)).data;
+      let a = get(settleApproval(b,id)).data;
+      let balance = getAfter(mixedBalance(b,d.saleId)).data;
+      return d.keys().hasOnly(['kind','sourceId','saleId','amount','from','to','allocation','actor','approvedBy','at'])
+        && d.kind == 'refund_mixed' && i.kind == d.kind && d.sourceId == i.sourceId && d.saleId == i.saleId
+        && d.amount == i.amount && d.from == i.from && d.to == i.to && d.allocation == i.allocation
+        && d.actor == i.actor && d.actor == request.auth.uid && d.approvedBy == a.decidedBy
+        && a.decidedBy != d.actor && a.decidedAt >= i.at && a.kind == d.kind && a.reference == id
+        && a.actor == i.actor && a.status == 'approved' && d.at == request.time
+        && settleLockPaired(b,id,d.sourceId) && balance.lastId == id && balance.at == request.time;
+    }
+    function mixedBalanceNew(b,sid,prior,d) {
+      let p = settleReceipt(b,d.lastId);
+      let x = getAfter(p).data;
+      let sale = get(sparkSale(b,sid)).data;
+      return d.keys().hasOnly(['paid','lastId','at']) && refId(d.lastId) && d.at == request.time
+        && !exists(p) && x.kind == 'refund_mixed' && x.saleId == sid && x.actor == request.auth.uid && x.at == request.time
+        && mixMultiSale(sale) && mixAmounts(d.paid) && mixWithin(prior,x.allocation,sale.paid)
+        && d.paid.cash == prior.cash+x.allocation.cash && d.paid.card == prior.card+x.allocation.card
+        && d.paid.cliq == prior.cliq+x.allocation.cliq;
+    }
+    match /erp/catchmobile/branches/{branchId}/mixedRefundBalances/{sid} {
+      allow get: if settlementRead(branchId);
+      allow create: if settlementWrite(branchId) && refId(sid)
+        && mixedBalanceNew(branchId,sid,{'cash':0,'card':0,'cliq':0},request.resource.data);
+      allow update: if settlementWrite(branchId) && refId(sid)
+        && mixedBalanceNew(branchId,sid,resource.data.paid,request.resource.data);
+      allow list,delete: if false;
+    }
     match /erp/catchmobile/branches/{branchId}/settlementReceipts/{id} {
       allow get, list: if settlementRead(branchId);
-      allow create: if settlementWrite(branchId) && refId(id) && settlePost(branchId,id,request.resource.data);
+      allow create: if settlementWrite(branchId) && refId(id) && request.resource.data.kind != 'refund_mixed' && settlePost(branchId,id,request.resource.data);
+      allow create: if settlementWrite(branchId) && refId(id) && request.resource.data.kind == 'refund_mixed' && mixedPost(branchId,id,request.resource.data);
       allow update, delete: if false;
     }
     function settleLockNew(b,rid,d) {
       let p = settleReceipt(b,d.receiptId);
       let x = getAfter(p).data;
       return d.keys().hasOnly(['receiptId','at']) && refId(d.receiptId) && d.at == request.time
-        && !exists(p) && x.kind == 'refund' && x.sourceId == rid && x.actor == request.auth.uid && x.at == request.time;
+        && !exists(p) && x.kind in ['refund','refund_mixed'] && x.sourceId == rid && x.actor == request.auth.uid && x.at == request.time;
     }
     match /erp/catchmobile/branches/{branchId}/refundDisbursementLocks/{rid} {
       allow get: if settlementRead(branchId);

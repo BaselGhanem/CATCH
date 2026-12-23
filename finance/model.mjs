@@ -57,7 +57,7 @@ export function project({sales=[],returns=[],purchases=[],purchaseReturns=[],par
  if(settlements!==null){
   for(const x of settlements){
    if(!validSettlement(x)){summary.refundPaid=null;summary.transferred=null;bad(x.id,'سند تسوية غير مكتمل');continue;}
-   if(x.kind==='refund'){if(summary.refundPaid!==null)summary.refundPaid+=x.amount;add('REFUND-PAY/'+x.id,dayOf(x.at),'صرف مردود '+x.sourceId,{refund:x.amount},{[x.from]:x.amount});}
+   if(x.kind==='refund'||x.kind==='refund_mixed'){if(summary.refundPaid!==null)summary.refundPaid+=x.amount;add('REFUND-PAY/'+x.id,dayOf(x.at),'صرف مردود '+x.sourceId,{refund:x.amount},x.kind==='refund_mixed'?x.allocation:{[x.from]:x.amount});}
    else {if(summary.transferred!==null)summary.transferred+=x.amount;add('TRANSFER/'+x.id,dayOf(x.at),'تحويل موثق',{[x.to]:x.amount},{[x.from]:x.amount});}
   }
  }

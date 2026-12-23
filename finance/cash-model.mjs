@@ -27,6 +27,7 @@ export function reconcile(session,{sales=[],collections=[],expenses=[],returns=[
  for(const x of scoped(settlements)){
   if(!validSettlement(x))throw Error('سند تسوية غير صالح.');
   if(x.kind==='refund'){safeAdd(refundOut,x.from,x.amount);safeAdd(outflows,x.from,x.amount);}
+  else if(x.kind==='refund_mixed'){for(const k of channels){safeAdd(refundOut,k,x.allocation[k]);safeAdd(outflows,k,x.allocation[k]);}}
   else {if(channels.includes(x.from)){safeAdd(transferOut,x.from,x.amount);safeAdd(outflows,x.from,x.amount);}if(channels.includes(x.to)){safeAdd(transferIn,x.to,x.amount);safeAdd(inflows,x.to,x.amount);}}
  }
  for(const r of scoped(returns)){if(!valid(r.total)||!valid(refundReview+r.total))throw Error('سجل مردود غير صالح.');refundReview+=r.total;}

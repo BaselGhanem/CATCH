@@ -1,3 +1,4 @@
+import {registeredTax} from './tax-evidence.mjs';
 import {bindReconciliation} from './reconciliation.mjs';
 import {bindPayroll} from './payroll.mjs';
 import {receivableAsOf,payableAsOf,periodStatement} from './statements.mjs';
@@ -16,7 +17,7 @@ const money=n=>n==null?'غير متاح':new Intl.NumberFormat('en-JO',{minimumF
 const say=t=>$('status').textContent=t, el=(t,text)=>{const e=document.createElement(t);e.textContent=text;return e;};
 const owner=()=>member?.role==='owner',has=x=>owner()||member?.permissions?.includes(x)===true;
 const today=localDay(new Date());$('from').value=today.slice(0,8)+'01';$('to').value=today;
-let user=null,member=null,epoch=0,reportContext=null,report=null,busy=false,agingReport=null,statementReport=null;
+let user=null,member=null,epoch=0,reportContext=null,taxReport=null,report=null,busy=false,agingReport=null,statementReport=null;
 const drawer=bindCash({db,identity:()=>({uid:user?.uid,b:$('branch').value}),can:p=>p==='reviewCash'?(owner()||(member?.role==='branch_manager'&&has('finance.read'))):has(p),run:work,notify:say});
 const supplier=bindSupplier({db,identity:()=>({uid:user?.uid,b:$('branch').value}),can:p=>p==='reviewSupplier'?owner():has(p),run:work,notify:say});
 const settlement=bindSettlements({db,identity:()=>({uid:user?.uid,b:$('branch').value}),can:p=>p==='reviewSettlement'?owner():has(p),run:work,notify:say});
@@ -24,7 +25,7 @@ const payroll=bindPayroll({db,identity:()=>({uid:user?.uid,b:$('branch').value})
 const recon=bindReconciliation({db,context:()=>({uid:user?.uid,b:$('branch').value,from:$('from').value,to:$('to').value,epoch}),report:()=>reportContext,can:p=>p==='recon.read'?(has('finance.read')&&has('sales.read')&&has('purchase.read')&&has('cost.read')):p==='recon.write'?(has('finance.read')&&has('finance.write')&&has('sales.read')&&has('purchase.read')&&has('cost.read')):p==='recon.review'?(owner()||(member?.role==='accountant'&&has('finance.read')&&has('sales.read')&&has('purchase.read')&&has('cost.read'))):false,run:work,notify:say,loadReport:load});
 const store=()=>({uid:user?.uid,b:$('branch').value,revision:epoch});
 const valid=t=>t.uid===user?.uid&&t.b===$('branch').value&&t.revision===epoch;
-function clear(){report=null;reportContext=null;agingReport=null;statementReport=null;$('agingExport').disabled=true;$('statementExport').disabled=true;for(const id of ['statementProfit','statementTender','statementCoverage','agedDetails','payableRows','payableDetails','kpis','coverage','issues','journalRows','balance','agedRows','reqRows','supplierRows','supplierDetails'])$(id).replaceChildren();$('csv').disabled=true;$('xlsx').disabled=true;}
+function clear(){report=null;reportContext=null;taxReport=null;$('taxExport').disabled=true;agingReport=null;statementReport=null;$('agingExport').disabled=true;$('statementExport').disabled=true;for(const id of ['taxSummary','taxRows','taxIssues','statementProfit','statementTender','statementCoverage','agedDetails','payableRows','payableDetails','kpis','coverage','issues','journalRows','balance','agedRows','reqRows','supplierRows','supplierDetails'])$(id).replaceChildren();$('csv').disabled=true;$('xlsx').disabled=true;}
 function table(parent,headers,rows){
  parent.replaceChildren();if(!rows.length){parent.append(el('p','لا توجد سجلات مطابقة.'));return;}
  const wrap=el('div','');wrap.className='finance-table';const t=el('table',''),head=el('thead',''),hr=el('tr',''),body=el('tbody','');
@@ -79,8 +80,19 @@ async function load(){
  coverage.push(readRepair?'صرف الصيانة: '+parts.length+' حركة. لا يمثل ايراد صيانة.':'مصادر الصيانة غير متاحة للحساب.');
  coverage.push(costAllowed?'تكاليف البيع من مراجع التكلفة الثابتة.':'تكاليف وارباح غير متاحة لهذا الحساب.');
  supplierReport(readProc?purchases:null,readProc?purchaseReturns:null,supplierPayments);
- const data=project({sales,returns,expenses,collections,purchases,purchaseReturns,supplierPayments,settlements,payrollPayments,parts,opened,costs,originals,costAllowed});reportContext={b,from,to,data};show(data,coverage);say('تم عرض سجلات الفرع الفعلية.');
+ const data=project({sales,returns,expenses,collections,purchases,purchaseReturns,supplierPayments,settlements,payrollPayments,parts,opened,costs,originals,costAllowed});reportContext={b,from,to,data};show(data,coverage);showTax(registeredTax(sales,returns,originals));say('تم عرض سجلات الفرع الفعلية.');
 }
+const taxLabels={sale:'بيع',return:'مردود'};
+function taxFilter(){if(!taxReport)return;const q=$('taxSearch').value.trim().toLowerCase();table($('taxRows'),['التاريخ','النوع','رقم الفاتورة','معرف المستند','الصنف','الكمية','قبل الضريبة','الضريبة المسجلة','شامل الضريبة'],taxReport.rows.filter(r=>[r.number,r.sku,r.id].join(' ').toLowerCase().includes(q)).map(r=>[r.date,taxLabels[r.kind],r.number,r.id,r.sku,r.qty,money(r.base),money(r.tax),money(r.total)]));}
+function showTax(x){
+ taxReport=x;
+ $('taxSummary').replaceChildren();
+ if(x.totals)table($('taxSummary'),['صافي قبل الضريبة','صافي ضريبة البيع والمردود المسجلة','شامل الضريبة'],[[money(x.totals.base),money(x.totals.tax),money(x.totals.total)]]);
+ else $('taxSummary').append(el('p','التغطية ناقصة: يوجد '+x.issues.length+' مستند غير مكتمل. لا يعرض اجمالي غير موثوق.'));
+ $('taxIssues').replaceChildren(...(x.issues.length?x.issues:['لا توجد استثناءات في الفواتير المقروءة.']).map(q=>el('li',q)));taxFilter();$('taxExport').disabled=false;
+}
+$('taxSearch').oninput=taxFilter;
+$('taxExport').onclick=()=>{if(!taxReport)return;const x=taxReport,base=[$('branch').value,$('from').value,$('to').value],status=x.issues.length?'Partial / incomplete':'Recorded sales tax only',rows=x.rows.map(r=>[...base,status,r.date,taxLabels[r.kind],r.number,r.id,r.sku,r.qty,r.base/1000,r.tax/1000,r.total/1000]);if(x.totals)rows.unshift([...base,status,'','TOTAL','','','',null,x.totals.base/1000,x.totals.tax/1000,x.totals.total/1000]);else rows.push(...x.issues.map(i=>[...base,'Missing source','','EXCEPTION','',i]));exportXlsx('CATCH-recorded-sales-tax-'+$('to').value,'Recorded tax',['Branch','From','To','Coverage','Transaction date','Type','Invoice','Document','Item','Quantity','Base JOD','Tax JOD','Total JOD'],rows,{moneyColumns:[10,11,12]});};
 function showStatement(result){
  const x=periodStatement(result,has('cost.read')&&has('profit.read'));statementReport=x;
  table($('statementProfit'),['البند','القيمة JOD'],[['صافي مبيعات قبل الضريبة',money(x.netSales)],['صافي تكلفة البيع',money(x.cost)],['مجمل ربح البيع',money(x.margin)],['مصروفات تشغيلية موثقة',money(x.expenses)],['صافي رواتب مدفوعة (منفصل)',money(x.payrollPaid)],['مساهمة البيع بعد المصروف المسجل',money(x.contribution)]]);

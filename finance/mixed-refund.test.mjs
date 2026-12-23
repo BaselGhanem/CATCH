@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {mixedRefundTerms,validAllocation,nextAllocation,refundTerms,validSettlement} from './settlements-model.mjs';
+import {project} from './model.mjs';
+import {reconcile} from './cash-model.mjs';
+const sale={format:'spark-v1',number:1,total:10000,paid:{cash:6000,card:4000,cliq:0}},r={format:'return-spark-v1',saleId:'s',saleNumber:1,total:5000};
+const a=mixedRefundTerms(r,sale);assert.deepEqual(a.suggested,{cash:3000,card:2000,cliq:0});
+assert.equal(validAllocation({cash:5000,card:0,cliq:0},5000,a.remaining),true);
+assert.equal(validAllocation({cash:0,card:5000,cliq:0},5000,a.remaining),false);
+assert.equal(validAllocation({cash:4000,card:0,cliq:0},5000,a.remaining),false);
+const next=nextAllocation(a.settled,{cash:5000,card:0,cliq:0});assert.deepEqual(mixedRefundTerms(r,sale,{paid:next}).remaining,{cash:1000,card:4000,cliq:0});
+assert.throws(()=>mixedRefundTerms(r,sale,{paid:{cash:5001,card:0,cliq:0}}));
+assert.throws(()=>refundTerms(r,sale));
+const x={id:'x',kind:'refund_mixed',sourceId:'r',saleId:'s',amount:5000,from:'mixed',to:'customer',allocation:{cash:3000,card:2000,cliq:0},actor:'a',approvedBy:'b',at:new Date('2026-11-01')};
+assert(validSettlement(x));assert.equal(validSettlement({...x,allocation:{cash:0,card:0,cliq:0}}),false);
+const p=project({settlements:[x]});assert.equal(p.summary.refundPaid,5000);assert.equal(p.totals.refund.debit,5000);assert.equal(p.totals.cash.credit,3000);assert.equal(p.totals.card.credit,2000);
+const c=reconcile({actor:'a',openingCash:10000,state:'open'},{settlements:[x]});assert.equal(c.expected.cash,7000);assert.equal(c.expected.card,-2000);
+console.log('Mixed tender source caps and exact projections passed');
