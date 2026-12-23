@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 const dir=mkdtempSync(join(tmpdir(),'catch-inline-ui-'));
 try{
  const source=readFileSync(new URL('../shared/inline-master.mjs',import.meta.url),'utf8').replace(/https:\/\/www\.gstatic\.com\/firebasejs\/[^']+/, './fixture-sdk.mjs');
- writeFileSync(join(dir,'inline-master.mjs'),source);copyFileSync(new URL('../shared/inline-master-store.mjs',import.meta.url),join(dir,'inline-master-store.mjs'));
+ writeFileSync(join(dir,'inline-master.mjs'),source);copyFileSync(new URL('../shared/inline-master-store.mjs',import.meta.url),join(dir,'inline-master-store.mjs'));copyFileSync(new URL('../shared/customer-google-email.mjs',import.meta.url),join(dir,'customer-google-email.mjs'));
  writeFileSync(join(dir,'fixture-sdk.mjs'),`
  export const doc=(db,...p)=>({db,path:p.join('/')});
  const snap=(p)=>({exists:()=>p.db.has(p.path),data:()=>p.db.get(p.path)});

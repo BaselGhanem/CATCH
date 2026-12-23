@@ -16,7 +16,9 @@ export function partyFields(values,kind,wholesaleAllowed){
  if(!displayName||displayName.length>120||mobile.length<7||mobile.length>24||!/^([0-9+() -]+)$/.test(mobile)||(mobile.match(/[0-9]/g)||[]).length<7)invalid('راجع الاسم ورقم الهاتف الفعلي.');
  const wholesale=kind==='customer'&&values.wholesale===true;
  if(wholesale&&!wholesaleAllowed)invalid('تصنيف عميل الجملة للمالك فقط.');
- return {displayName,mobile,archived:false,...(wholesale?{wholesale:true}:{})};
+ const email=kind==='customer'?String(values.googleEmail??'').trim().toLowerCase():'';
+ if(email&&(email.length>254||!(/^[^\s@]+@[^\s@]+\.[^\s@]+$/).test(email)))invalid('راجع بريد حساب Google.');
+ return {displayName,mobile,archived:false,...(wholesale?{wholesale:true}:{}),...(email?{googleEmail:email}:{})};
 }
 function decimal(value,scale){const s=String(value??'').trim(),digits=Math.log10(scale);if(!new RegExp('^\\d+(?:\\.\\d{1,'+digits+'})?$').test(s))return NaN;const n=Number(s)*scale;return Math.abs(n-Math.round(n))<1e-5&&Number.isSafeInteger(Math.round(n))?Math.round(n):NaN;}
 export function itemFields(v){
@@ -33,7 +35,7 @@ export async function createParty({db,sdk,context,kind,id,values,wholesaleOnly=f
  await sdk.runTransaction(db,async tx=>{
   const old=await tx.get(p);
   if(old.exists()){
-   const x=old.data();if(x.createdBy===uid&&x.displayName===fields.displayName&&x.mobile===fields.mobile&&x.archived===false&&!!x.wholesale===!!fields.wholesale)return;
+   const x=old.data();if(x.createdBy===uid&&x.displayName===fields.displayName&&x.mobile===fields.mobile&&x.archived===false&&!!x.wholesale===!!fields.wholesale&&(x.googleEmail||'')===(fields.googleEmail||''))return;
    invalid('المرجع موجود ببيانات اخرى.');
   }
   const at=sdk.serverTimestamp();tx.set(p,{...fields,createdBy:uid,createdAt:at,updatedBy:uid,updatedAt:at});

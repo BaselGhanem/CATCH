@@ -749,7 +749,9 @@ service cloud.firestore {
     // Local rule group: crmContacts
     match /erp/catchmobile/branches {
       function crmContact(d) {
-        return d.keys().hasOnly(['displayName','mobile','archived','createdBy','createdAt','updatedBy','updatedAt','wholesale'])
+        return d.keys().hasOnly(['displayName','mobile','archived','createdBy','createdAt','updatedBy','updatedAt','wholesale','googleEmail'])
+          && d.get('googleEmail','') is string && d.get('googleEmail','').size() <= 254
+          && (d.get('googleEmail','') == '' || d.googleEmail.matches('^[^ @]+@[^ @]+[.][^ @]+$'))
           && d.get('wholesale',false) is bool
           && d.displayName is string && d.displayName.size() > 0 && d.displayName.size() <= 120
           && d.mobile is string && d.mobile.size() >= 7 && d.mobile.size() <= 24
@@ -759,7 +761,7 @@ service cloud.firestore {
       // Supplier directory: operational purchasing writers only, separate from customer identities.
       match /{branchId}/suppliers/{id} {
         allow create: if flowInBranch(branchId) && cap('purchase.read') && cap('purchase.write') && cap('cost.read') && refId(id)
-          && crmContact(request.resource.data) && !('wholesale' in request.resource.data)
+          && crmContact(request.resource.data) && !('wholesale' in request.resource.data) && !('googleEmail' in request.resource.data)
           && request.resource.data.createdBy == request.auth.uid && request.resource.data.createdAt == request.time
           && request.resource.data.archived == false;
       }
@@ -771,7 +773,7 @@ service cloud.firestore {
           && (!request.resource.data.get('wholesale',false) || owner());
         allow update: if flowInBranch(branchId) && cap('customer.write')
           && crmContact(request.resource.data) && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['displayName','mobile','archived','updatedBy','updatedAt','wholesale'])
+            .hasOnly(['displayName','mobile','archived','updatedBy','updatedAt','wholesale','googleEmail'])
           && (request.resource.data.get('wholesale',false) == resource.data.get('wholesale',false) || owner())
           && (request.resource.data.archived == resource.data.archived || owner());
         allow delete: if false;

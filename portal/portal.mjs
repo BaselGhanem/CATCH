@@ -35,7 +35,7 @@ function disableAll(state){$('refresh').disabled=state;$('change').disabled=stat
 async function run(c,fn){
  if(busy||!current(c))return;
  busy=true;disableAll(true);
- try{await fn();}catch(e){if(current(c)){if(e.code==='permission-denied'){clear();status('لم يعد الوصول للحساب معتمدا. تواصل مع الفرع.');}else status('تعذر اتمام العملية. تحقق من الاتصال ثم حاول مجددا.');}}
+ try{await fn();}catch(e){if(current(c)){if(e.code==='permission-denied'){clear();status('لم يعد الوصول للحساب معتمدا. تواصل مع المحل.');}else status('تعذر اتمام العملية. تحقق من الاتصال ثم حاول مجددا.');}}
  finally{busy=false;disableAll(false);}
 }
 async function saveDecision(c,id,decision){
@@ -78,24 +78,24 @@ async function load(c){
   }
   if(!current(c))return;renderRepairs(c,repairs,answers);
  }else unavailable('repair-list');
- if(inv.status==='fulfilled')fill('invoice-list',inv.value.map(x=>{const d=x.data(),title=(d.kind==='cash_invoice_issued_summary'?'فاتورة نقدية عند الاصدار ':'فاتورة ')+(d.invoiceNo??x.id),lines=['التاريخ: '+time(d.issuedAt),'المجموع: '+money(d.totalMills),'المدفوع: '+money(d.paidMills),'المتبقي: '+money(d.balanceMills),d.kind==='cash_invoice_issued_summary'?'الملخص وقت اصدار الفاتورة، لا يشمل المرتجعات اللاحقة.':'',d.publishedAt?'آخر نشر من الفرع: '+time(d.publishedAt):'',...(d.reversed===true?['الفاتورة معكوسة','مبلغ الرد المستحق: '+money(d.refundDueMills),'تم رد: '+money(d.refundPaidMills)]:[])];return ['credit_invoice_summary','cash_invoice_issued_summary'].includes(d.kind)?downloadable(c,title,lines,ref(c,'invoiceSummaries',x.id),d.publishedAt):record(title,lines);}), 'لا توجد ملخصات فواتير منشورة لحسابك.');else unavailable('invoice-list');
- if(war.status==='fulfilled')fill('warranty-list',war.value.map(x=>{const d=x.data(),title='كفالة '+(d.productName??x.id),lines=['رقم المرجع: '+x.id,'الحالة: '+(d.kind==='repair_warranty_summary'?(d.expiresAt?.toMillis()>Date.now()?'سارية':'منتهية'):label(d.status)),'تاريخ الانتهاء: '+time(d.expiresAt),d.terms?'الشروط: '+d.terms:'',d.publishedAt?'آخر نشر من الفرع: '+time(d.publishedAt):''];return d.kind==='repair_warranty_summary'?downloadable(c,title,lines,ref(c,'warrantyStatus',x.id),d.publishedAt):record(title,lines);}), 'لا توجد ملخصات كفالات منشورة لحسابك.');else unavailable('warranty-list');
+ if(inv.status==='fulfilled')fill('invoice-list',inv.value.map(x=>{const d=x.data(),title=(d.kind==='cash_invoice_issued_summary'?'فاتورة نقدية عند الاصدار ':'فاتورة ')+(d.invoiceNo??x.id),lines=['التاريخ: '+time(d.issuedAt),'المجموع: '+money(d.totalMills),'المدفوع: '+money(d.paidMills),'المتبقي: '+money(d.balanceMills),d.kind==='cash_invoice_issued_summary'?'الملخص وقت اصدار الفاتورة، لا يشمل المرتجعات اللاحقة.':'',d.publishedAt?'آخر نشر من المحل: '+time(d.publishedAt):'',...(d.reversed===true?['الفاتورة معكوسة','مبلغ الرد المستحق: '+money(d.refundDueMills),'تم رد: '+money(d.refundPaidMills)]:[])];return ['credit_invoice_summary','cash_invoice_issued_summary'].includes(d.kind)?downloadable(c,title,lines,ref(c,'invoiceSummaries',x.id),d.publishedAt):record(title,lines);}), 'لا توجد ملخصات فواتير منشورة لحسابك.');else unavailable('invoice-list');
+ if(war.status==='fulfilled')fill('warranty-list',war.value.map(x=>{const d=x.data(),title='كفالة '+(d.productName??x.id),lines=['رقم المرجع: '+x.id,'الحالة: '+(d.kind==='repair_warranty_summary'?(d.expiresAt?.toMillis()>Date.now()?'سارية':'منتهية'):label(d.status)),'تاريخ الانتهاء: '+time(d.expiresAt),d.terms?'الشروط: '+d.terms:'',d.publishedAt?'آخر نشر من المحل: '+time(d.publishedAt):''];return d.kind==='repair_warranty_summary'?downloadable(c,title,lines,ref(c,'warrantyStatus',x.id),d.publishedAt):record(title,lines);}), 'لا توجد ملخصات كفالات منشورة لحسابك.');else unavailable('warranty-list');
  if(inbox.status==='fulfilled')fill('inbox-list',inbox.value.map(x=>{const d=x.data();return record(kinds[d.kind]??'طلب',['مرجع الطلب: '+x.id,d.reference?'مرجع الموضوع: '+d.reference:'',d.comment,'تم ارساله: '+time(d.at)]);}), 'لم ترسل طلبات حتى الآن.');else unavailable('inbox-list');
- if(appointments.status==='fulfilled'&&messages.status==='fulfilled')fill('updates-list',[...appointments.value.map(x=>{const d=x.data();return record('موعد '+x.id,['الحالة: '+(d.status==='confirmed'?'مؤكد':label(d.status)),'التاريخ: '+time(d.scheduledAt),d.reason?'سبب الالغاء: '+d.reason:'']);}),...messages.value.map(x=>{const d=x.data();return record('رد الفرع',['التاريخ: '+time(d.at),String(d.message??'')]);})],'لا توجد مواعيد او ردود منشورة لحسابك.');else unavailable('updates-list');
+ if(appointments.status==='fulfilled'&&messages.status==='fulfilled')fill('updates-list',[...appointments.value.map(x=>{const d=x.data();return record('موعد '+x.id,['الحالة: '+(d.status==='confirmed'?'مؤكد':label(d.status)),'التاريخ: '+time(d.scheduledAt),d.reason?'سبب الالغاء: '+d.reason:'']);}),...messages.value.map(x=>{const d=x.data();return record('رد المحل',['التاريخ: '+time(d.at),String(d.message??'')]);})],'لا توجد مواعيد او ردود منشورة لحسابك.');else unavailable('updates-list');
  const d=consent.value.data();$('consent-form').elements.whatsapp.checked=d?.whatsapp===true;$('consent-form').elements.email.checked=d?.email===true;
- $('access').hidden=true;$('workspace').hidden=false;$('workspace').inert=false;$('branch-name').textContent='الفرع: '+c.branch;$('branch-name').hidden=SINGLE_BRANCH_MODE;
+ $('access').hidden=true;$('workspace').hidden=false;$('workspace').inert=false;$('branch-name').textContent='المحل: '+c.branch;$('branch-name').hidden=SINGLE_BRANCH_MODE;
 }
 async function connect(u,branch){
- clear();const c={uid:u.uid,branch,epoch};ctx=c;if(!validBranch(branch)){status('ادخل رمز فرع صحيح.');return;}
+ clear();const c={uid:u.uid,branch,epoch};ctx=c;if(!validBranch(branch)){status('ادخل رمز محل صحيح.');return;}
  status('جاري التحقق من اعتماد الحساب…');
  try{await fs.getDocFromServer(ref(c,'communication','consent'));if(!current(c))return;await load(c);if(current(c)){status('تم تحديث ملفك الخاص. تعرض البوابة حتى 100 سجل لكل قسم.');if(deepQuote)$('requested-quote')?.scrollIntoView({block:'center'});}}
- catch{if(current(c)){clear();status(SINGLE_BRANCH_MODE?'لم يعتمد المحل هذا الحساب بعد. انسخ معرف حسابك للتوثيق.':'لم يعتمد الفرع هذا الحساب، او رمز الفرع غير صحيح. انسخ معرفك للفرع لتوثيقه.');}}
+ catch{if(current(c)){clear();status(SINGLE_BRANCH_MODE?'لم يعتمد المحل هذا الحساب بعد. انسخ معرف حسابك للتوثيق.':'لم يعتمد المحل هذا الحساب، او رمز المحل غير صحيح. انسخ معرفك للمحل لتوثيقه.');}}
 }
 $('login').onclick=async()=>{try{await signInWithPopup(auth,provider);}catch{status('لم يكتمل تسجيل الدخول. حاول مرة اخرى.');}};
 $('logout').onclick=async()=>{clear();try{await signOut(auth);}catch{status('تعذر تسجيل الخروج، اعد المحاولة.');}};
-$('copy-uid').onclick=async()=>{const uid=auth.currentUser?.uid;if(!uid)return;try{await navigator.clipboard.writeText(uid);status('تم نسخ معرف حسابك. شاركه مع موظف الفرع الموثوق فقط.');}catch{status('معرف حسابك: '+uid);}};
+$('copy-uid').onclick=async()=>{const u=auth.currentUser;if(!u)return;const detail='Google: '+(u.email??'')+'\nUID: '+u.uid;try{await navigator.clipboard.writeText(detail);status('تم نسخ بريد ومعرف حسابك. شاركهما مع موظف المحل الموثوق فقط.');}catch{status(detail);}};
 $('branch-form').onsubmit=e=>{e.preventDefault();const u=auth.currentUser;if(u)connect(u,e.currentTarget.elements.branch.value.trim());};
-$('change').onclick=()=>{if(SINGLE_BRANCH_MODE)return;clear();status('اختر رمز الفرع.');};
+$('change').onclick=()=>{if(SINGLE_BRANCH_MODE)return;clear();status('اختر رمز المحل.');};
 $('refresh').onclick=()=>{const c=ctx;if(c)run(c,async()=>{await load(c);if(current(c))status('تم تحديث ملفك الخاص.');});};
 $('request-form').onsubmit=e=>{
  e.preventDefault();const c=ctx,f=e.currentTarget;if(!c)return;
@@ -105,7 +105,7 @@ $('request-form').onsubmit=e=>{
   const id=requestPending?.id??crypto.randomUUID();requestPending={id,data};
   try{await fs.setDoc(ref(c,'inbox',id),{...data,at:fs.serverTimestamp()});}
   catch(err){try{const r=await fs.getDocFromServer(ref(c,'inbox',id));if(!r.exists()||!sameIntent(r.data(),data))throw err;}catch{if(err.code==='permission-denied'||err.code==='invalid-argument')requestPending=null;throw err;}}
-  if(!current(c))return;requestPending=null;f.reset();await load(c);if(current(c))status('تم تسجيل طلبك. رقم المرجع: '+id+'. بانتظار مراجعة الفرع.');
+  if(!current(c))return;requestPending=null;f.reset();await load(c);if(current(c))status('تم تسجيل طلبك. رقم المرجع: '+id+'. بانتظار مراجعة المحل.');
  });
 };
 $('consent-form').onsubmit=e=>{e.preventDefault();const c=ctx,f=e.currentTarget;if(!c)return;run(c,async()=>{
@@ -114,6 +114,6 @@ $('consent-form').onsubmit=e=>{e.preventDefault();const c=ctx,f=e.currentTarget;
 });};
 onAuthStateChanged(auth,u=>{
  clear();$('login').hidden=!!u;$('logout').hidden=!u;$('copy-uid').hidden=!u;$('branch-form').hidden=SINGLE_BRANCH_MODE||!u;
- $('auth-note').textContent=u?'تم تسجيل الدخول. يلزم اعتماد الفرع لهذا الحساب.':'ادخل بحساب Google الذي اعتمده الفرع.';
- if(u&&SINGLE_BRANCH_MODE){bindStoreField($('branch-form').elements.branch);$('change').hidden=true;if(initialBranch&&initialBranch!==STORE_BRANCH_ID){status('هذا الرابط ليس ضمن المحل الحالي.');return;}connect(u,STORE_BRANCH_ID);}else if(u&&validBranch(initialBranch)){$('branch-form').elements.branch.value=initialBranch;connect(u,initialBranch);}else status(u?'ادخل رمز الفرع.':'');
+ $('auth-note').textContent=u?'تم تسجيل الدخول. يلزم اعتماد المحل لهذا الحساب.':'ادخل بحساب Google الذي اعتمده المحل.';
+ if(u&&SINGLE_BRANCH_MODE){bindStoreField($('branch-form').elements.branch);$('change').hidden=true;if(initialBranch&&initialBranch!==STORE_BRANCH_ID){status('هذا الرابط ليس ضمن المحل الحالي.');return;}connect(u,STORE_BRANCH_ID);}else if(u&&validBranch(initialBranch)){$('branch-form').elements.branch.value=initialBranch;connect(u,initialBranch);}else status(u?'ادخل رمز المحل.':'');
 },()=>{clear();status('تعذر التحقق من الجلسة.');});

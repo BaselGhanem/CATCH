@@ -1,4 +1,4 @@
-<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CATCH | المشتريات</title><link rel="stylesheet" href="../pos/ui.css"><script src="../workspace-entry.js?v=single-store-ui1" data-route="branch-purchases"></script></head><body><main class="app">
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CATCH | المشتريات</title><link rel="stylesheet" href="../pos/ui.css"><script src="../workspace-entry.js?v=delivery2" data-route="branch-purchases"></script></head><body><main class="app">
 <header><div><p class="kicker">CATCH / PROCUREMENT</p><h1>المشتريات</h1><p>مسودات وموافقات فقط. لا تخصم من المخزون ولا تسجل دفعة.</p></div><a href="../">الرئيسية</a></header>
 <p id="feedback" role="status" aria-live="polite"></p><button id="login" hidden>دخول Google</button><button id="logout" hidden>خروج</button>
 <form id="scope" hidden><label>رمز الفرع<input id="branch" dir="ltr" required pattern="[A-Za-z0-9_-]{1,40}" autocomplete="off"></label><button>فتح الفرع</button></form>
@@ -13,4 +13,4 @@
 <form id="new-purchase-return"><label>معرف وصل الاستلام المرحل<input name="receiptId" required maxlength="128"></label><label>الكمية المرتجعة<input name="qty" type="number" min="1" max="999" required></label><label>سبب المرتجع<textarea name="reason" required maxlength="300"></textarea></label><button>طلب اعتماد المرتجع</button></form>
 <form id="post-purchase-return"><label>معرف طلب المرتجع المعتمد<input name="id" required maxlength="128"></label><button>ترحيل المرتجع وخصم المخزون</button></form>
 </section><section><h3>طلبات المشتريات والموردين</h3><p>للممول: الموافقة لا تعني التحويل. للاستلام والمرتجعات: اكتب مرجع السجل وسبب الطلب.</p><div id="requests"></div></section></div>
-</main><script type="module" src="./workflow.mjs?v=inline-master1"></script></body></html>
+</main><script type="module" src="./workflow.mjs?v=delivery2"></script></body></html>

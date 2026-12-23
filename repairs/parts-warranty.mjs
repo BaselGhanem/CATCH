@@ -1,4 +1,4 @@
-import {mountInlineMaster} from '../shared/inline-master.mjs?v=inline1';
+import {mountInlineMaster} from '../shared/inline-master.mjs?v=delivery2';
 const $e=(tag,text)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;return n;};
 const validId=s=>/^[A-Za-z0-9_.-]{1,128}$/.test(s)&&s!=='.'&&s!=='..';
 const labels={pending:'قيد المراجعة',approved:'معتمد',rejected:'مرفوض',cancelled:'ملغى'};

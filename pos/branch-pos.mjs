@@ -1,5 +1,5 @@
 import {printReceiptDocument} from '../shared/receipt-print.mjs?v=print2';
-import {mountInlineMaster} from '../shared/inline-master.mjs?v=ops2';
+import {mountInlineMaster} from '../shared/inline-master.mjs?v=delivery2';
 import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {postSparkBranchSale} from './branch-spark-store.mjs?v=cashlink1';
 import {allocateInvoiceDiscount,quoteBasket,quoteLines} from './quote-model.mjs?v=ops2';

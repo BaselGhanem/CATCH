@@ -1,5 +1,6 @@
 import * as sdk from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
-import {masterAccess,createParty,createItem} from './inline-master-store.mjs?v=inline1';
+import {CUSTOMER_GOOGLE_EMAIL_ENABLED} from './customer-google-email.mjs';
+import {masterAccess,createParty,createItem} from './inline-master-store.mjs?v=delivery2';
 const el=(tag,text)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;return n;};
 const labels={customer:'عميل',supplier:'مورد',item:'صنف'};
 const styleId='catch-inline-master-style';
@@ -37,6 +38,7 @@ export function mountInlineMaster({db,field,kind,context,wholesaleOnly=false,onS
     f.append(el('p','سيتم تعريف صنف غير مسلسل برصيد صفر. اضافة المخزون تتم بحركة استلام فعلية. لن يغير سعر او رصيد اي صنف موجود.'));
    }else{
     input(f,'displayName','الاسم',{maxLength:120});input(f,'mobile','رقم الهاتف الفعلي',{type:'tel',maxLength:24});
+    if(kind==='customer'&&CUSTOMER_GOOGLE_EMAIL_ENABLED){input(f,'googleEmail','بريد حساب Google (اختياري)',{type:'email',maxLength:254,required:false});f.append(el('small','البريد لا يمنح الوصول تلقائيا. يلزم اعتماد الحساب.'));}
     if(kind==='customer'&&c.member.role==='owner'){wholesale=input(f,'wholesale','تصنيف جملة',{type:'checkbox',required:false});wholesale.checked=wholesaleOnly;wholesale.disabled=wholesaleOnly;}
    }
    f.onsubmit=async e=>{e.preventDefault();if(running||!matches(c)||!masterAccess(context(),kind,wholesaleOnly).create)return;

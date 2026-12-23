@@ -14,7 +14,7 @@ export const CONTEXT_ACTIONS={
  'branch-credit':[['credit-requests','متابعة الطلبات','#refresh','click','refresh'],['credit-find','فتح مرجع','#reference','focus','search']],
  'branch-credit-sale':[['credit-item','اختيار صنف للبيع بالاقساط','#sku','focus','receipt'],['credit-request','متابعة الطلب','#rid','focus','search']],
  'branch-payment':[['collect-plan','فتح خطة اقساط','#plan','focus','receipt']],
- 'branch-finance':[['fin-period','اختيار فترة التقرير','#from','focus','calendar'],['fin-cash','الصندوق والجرد','[data-tab="cash"]','click','wallet'],['fin-approvals','الموافقات','[data-tab="approvals"]','click','receipt'],['fin-statement','ملخص السيولة','[data-tab="statements"]','click','chart'],['fin-reconcile','مطابقة الحسابات','#reconTab','click','receipt']],
+ 'branch-finance':[['fin-period','اختيار فترة التقرير','#from','focus','calendar'],['fin-cash','الصندوق والجرد','[data-tab="cash"]','click','wallet'],['fin-approvals','الموافقات','[data-tab="approvals"]','click','receipt'],['fin-statement','ملخص السيولة','[data-tab="statements"]','click','chart']],
  'branch-insights':[['insights-period','تغيير فترة التقرير','#from','focus','calendar'],['insights-export','تنزيل Excel','#export-xlsx','click','download']],
  'branch-admin':[['admin-users','الموظفون والصلاحيات','[data-tab="members"]','click','person'],['admin-audit','سجل الرقابة','[data-tab="audit"]','click','shield']],
  'branch-portal-admin':[['portal-client','فتح حساب عميل','#lookup','focus','person']],

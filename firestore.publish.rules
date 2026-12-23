@@ -439,13 +439,13 @@ return Au(b)&&AW(b,m)&&(AC(m)||Bs()in m.permissions)&&Aa(d.customerId)&&Cg(a)&&!
 }match/{z}/saleCustomerLinks/{id}{allow get:if FQ(z)||(Au(z)&&AW(z,Ao())&&(Ao().role=='owner'||Bs()in Ao().permissions)&&(resource==null||Ap(Af())));
 allow list:if FQ(z);
 allow create:if Aa(id)&&Ja(z,id,Ab());
-}function Ef(d){return Ae(d,'displayName,mobile,archived,createdBy,createdAt,updatedBy,updatedAt,wholesale'.split(','))&&d.get(AU(),false)is bool&&A0(d.displayName,0,120)&&IS(d.mobile,7,24)&&d.mobile.matches('^[0-9+() -]+$')&&d.archived is bool&&CX(d);
-}match/{z}/suppliers/{id}{function II(a){return A7(z,Ca())&&Ag('purchase.write')&&Ag(AK())&&Aa(id)&&Ef(a)&&!(AU()in a)&&EP(a);
+}function Ef(d){return Ae(d,'displayName,mobile,archived,createdBy,createdAt,updatedBy,updatedAt,wholesale,googleEmail'.split(','))&&d.get('googleEmail','')is string&&d.get('googleEmail','').size()<=254&&(d.get('googleEmail','')==''||d.googleEmail.matches('^[^ @]+@[^ @]+[.][^ @]+$'))&&d.get(AU(),false)is bool&&A0(d.displayName,0,120)&&IS(d.mobile,7,24)&&d.mobile.matches('^[0-9+() -]+$')&&d.archived is bool&&CX(d);
+}match/{z}/suppliers/{id}{function II(a){return A7(z,Ca())&&Ag('purchase.write')&&Ag(AK())&&Aa(id)&&Ef(a)&&!(AU()in a)&&!('googleEmail'in a)&&EP(a);
 }allow create:if II(Ab());
 }match/{z}/crmContacts/{id}{allow get,list:if A7(z,Bs());
 function IJ(a){return A7(z,'customer.write')&&Aa(id)&&Ef(a)&&EP(a)&&(!a.get(AU(),false)||Ak());
 }allow create:if IJ(Ab());
-function IK(a,b){return A7(z,'customer.write')&&Ef(a)&&Az(a,b,'displayName,mobile,archived,updatedBy,updatedAt,wholesale'.split(','))&&(a.get(AU(),false)==b.get(AU(),false)||Ak())&&(a.archived==b.archived||Ak());
+function IK(a,b){return A7(z,'customer.write')&&Ef(a)&&Az(a,b,'displayName,mobile,archived,updatedBy,updatedAt,wholesale,googleEmail'.split(','))&&(a.get(AU(),false)==b.get(AU(),false)||Ak())&&(a.archived==b.archived||Ak());
 }allow update:if IK(Ab(),Af());
 }function GD(d){return Ae(d,'supplierId,currency,note,actor,createdAt,updatedAt,state'.split(','))&&Aa(d.supplierId)&&d.currency=='JOD'&&BD(d.note,300)&&Aw(d);
 }match/{z}/purchaseDrafts/{id}{allow get,list:if ER(z);

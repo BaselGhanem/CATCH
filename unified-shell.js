@@ -15,7 +15,7 @@
   {key:'branch-credit',label:'الذمم والاقساط',path:'payments/index.html',any:['finance.read','finance.write','sales.write']},
   {key:'branch-credit-sale',label:'بيع بالاقساط',path:'payments/credit.html',grants:['sales.write','finance.write']},
   {key:'branch-payment',label:'تحصيل دفعة',path:'payments/collect.html',grants:['finance.write']},
-  {key:'branch-finance',label:'المحاسبة والتقارير المالية',path:'finance/index.html',any:['finance.read','finance.write']},
+  {key:'branch-finance',label:'المالية والتقارير',path:'finance/index.html',any:['finance.read','finance.write']},
   {key:'branch-insights',label:'التحليلات ومؤشرات الاداء',path:'analytics/index.html',any:['sales.read','inventory.read','repair.read']},
   {key:'branch-portal-admin',label:'ادارة بوابة العملاء',path:'portal/admin.html',owner:true},
   {key:'branch-admin',label:'ادارة المستخدمين',path:'foundation.html',owner:true},
@@ -46,7 +46,7 @@
     observe=new ResizeObserver(fit);observe.observe(d.body);fit();
    }catch{}
   };
-  const url=new URL(path,root);url.searchParams.set("v","history-detail1");const query=new URLSearchParams(location.search);if(path==='pos/returns.html'){for(const k of ['branch','receipt'])if(query.has(k))url.searchParams.set(k,query.get(k));}frame.src=url.href;target.replaceChildren(loader,frame);
+  const url=new URL(path,root);url.searchParams.set("v","delivery-scope2");const query=new URLSearchParams(location.search);if(path==='pos/returns.html'){for(const k of ['branch','receipt'])if(query.has(k))url.searchParams.set(k,query.get(k));}frame.src=url.href;target.replaceChildren(loader,frame);
  }
  function catalog(profile){
   if(profile.role==='owner')return modules;

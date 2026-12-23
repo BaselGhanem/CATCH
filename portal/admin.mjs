@@ -1,4 +1,4 @@
-import {mountInlineMaster} from '../shared/inline-master.mjs?v=inline1';
+import {mountInlineMaster} from '../shared/inline-master.mjs?v=delivery2';
 import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import qrcode from './vendor/qrcode.mjs';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
@@ -23,7 +23,7 @@ const master=mountInlineMaster({db,field:$('bind').elements.customerRef,kind:'cu
 function wipe(){clearSync();$('contact-readiness').replaceChildren();$('communication-panel').hidden=true;ctx=null;master.refresh();epoch++;verifiedContact=null;inspected=null;inspectedDocument=null;$('publish-document').reset();$('document-preview').textContent='';$('workspace').hidden=true;$('requests').replaceChildren();$('bind').reset();$('publish').reset();$('contact').textContent='';$('state').textContent='';$('qr-area').hidden=true;$('qr-code').replaceChildren();}
 async function work(c,fn){
  if(busy||!current(c))return;busy=true;
- try{await fn();}catch(e){if(current(c))status(e?.code==='permission-denied'?'الصلاحية غير متاحة. تحقق من الحساب والقواعد والفرع.':e?.message||'تعذر اتمام العملية.');}finally{busy=false;}
+ try{await fn();}catch(e){if(current(c))status(e?.code==='permission-denied'?'الصلاحية غير متاحة. تحقق من الحساب والقواعد والمحل.':e?.message||'تعذر اتمام العملية.');}finally{busy=false;}
 }
 async function contact(c,id){
  if(!validReference(id))throw Error('مرجع العميل غير صالح.');
@@ -33,7 +33,7 @@ async function contact(c,id){
 async function activeBinding(c){const r=await fs.getDocFromServer(access(c));if(r.data()?.active!==true)throw Error('حساب العميل غير معتمد.');const d=r.data();await contact(c,d.customerRef);return d;}
 async function load(c){
  clearSync();$('communication-panel').hidden=true;$('contact-readiness').replaceChildren();const a=await fs.getDocFromServer(access(c));if(!current(c))return;
- const d=a.data();$('selected').textContent='الفرع: '+c.branch+' / العميل: '+c.uid;
+ const d=a.data();$('selected').textContent='حساب العميل: '+c.uid;
  $('bind').hidden=a.exists();$('active-tools').hidden=d?.active!==true;$('request-panel').hidden=true;$('status-panel').hidden=true;$('documents-panel').hidden=true;$('requests').replaceChildren();
  $('workspace').hidden=false;
  if(!a.exists()){$('binding').textContent='غير معتمد. يلزم التحقق من الهوية قبل الربط.';return;}
@@ -52,9 +52,9 @@ async function load(c){
    const booking=appointmentBy.get(x.id);
    if(booking){r.append(el('p','الموعد: '+dateText(booking.scheduledAt)+' | '+(booking.status==='confirmed'?'مؤكد':'ملغى')));
     if(booking.status==='confirmed'){const f=el('form'),why=el('input');why.required=true;why.maxLength=300;why.placeholder='سبب الالغاء';const btn=el('button','الغاء الموعد','quiet');f.append(why,btn);f.onsubmit=e=>{e.preventDefault();work(c,async()=>{const reason=why.value.trim();if(!reason||reason.length>300)throw Error('حدد سبب الالغاء.');await activeBinding(c);const target=projection(c,'appointments',x.id);await fs.runTransaction(db,async tx=>{const old=(await tx.get(target)).data();if(old?.status!=='confirmed'||old.scheduledAt?.toMillis()!==booking.scheduledAt?.toMillis())throw Error('تغير الموعد، حدث الصفحة.');if(old.slotId){const lock=doc(c,'appointmentSlots',old.slotId),l=(await tx.get(lock)).data();if(l?.uid!==c.uid||l?.requestId!==x.id)throw Error('تعذر مطابقة حجز الموعد.');tx.delete(lock);}tx.update(target,{status:'cancelled',cancelledAt:fs.serverTimestamp(),reason});});if(current(c)){status('تم الغاء الموعد داخل البوابة.');await load(c);}});};r.append(f);}
-   }else{const f=el('form'),at=el('input');at.type='datetime-local';at.step='1800';at.required=true;const label=el('label','موعد الفرع (بتوقيت عمان)');label.append(at);f.append(label,el('small','كل موعد 30 دقيقة. تحقق من عدم تعارض الحجوزات القديمة قبل التأكيد.'),el('button','تأكيد الموعد داخل البوابة','primary'));f.onsubmit=e=>{e.preventDefault();work(c,async()=>{await activeBinding(c);const target=projection(c,'appointments',x.id),when=fs.Timestamp.fromDate(new Date(at.value+':00+03:00'));const data=appointmentSummary(x.id,d,when,Date.now(),fs.serverTimestamp());await fs.runTransaction(db,async tx=>{if((await tx.get(target)).exists())throw Error('الموعد مؤكد او ملغى مسبقا، حدث الصفحة.');const lock=doc(c,'appointmentSlots',data.slotId);if((await tx.get(lock)).exists())throw Error('هذه الفترة محجوزة. اختر وقتا اخر.');tx.set(target,data);tx.set(lock,{uid:c.uid,requestId:x.id,scheduledAt:when});});if(current(c)){status('تم تأكيد الموعد داخل البوابة فقط.');await load(c);}});};r.append(f);}
+   }else{const f=el('form'),at=el('input');at.type='datetime-local';at.step='1800';at.required=true;const label=el('label','موعد المحل (بتوقيت عمان)');label.append(at);f.append(label,el('small','كل موعد 30 دقيقة. تحقق من عدم تعارض الحجوزات القديمة قبل التأكيد.'),el('button','تأكيد الموعد داخل البوابة','primary'));f.onsubmit=e=>{e.preventDefault();work(c,async()=>{await activeBinding(c);const target=projection(c,'appointments',x.id),when=fs.Timestamp.fromDate(new Date(at.value+':00+03:00'));const data=appointmentSummary(x.id,d,when,Date.now(),fs.serverTimestamp());await fs.runTransaction(db,async tx=>{if((await tx.get(target)).exists())throw Error('الموعد مؤكد او ملغى مسبقا، حدث الصفحة.');const lock=doc(c,'appointmentSlots',data.slotId);if((await tx.get(lock)).exists())throw Error('هذه الفترة محجوزة. اختر وقتا اخر.');tx.set(target,data);tx.set(lock,{uid:c.uid,requestId:x.id,scheduledAt:when});});if(current(c)){status('تم تأكيد الموعد داخل البوابة فقط.');await load(c);}});};r.append(f);}
   }
-  const reply=by.get(x.id);if(reply){r.append(el('p','رد الفرع: '+reply.message));}
+  const reply=by.get(x.id);if(reply){r.append(el('p','رد المحل: '+reply.message));}
   else {const f=el('form'),input=el('textarea'),choice=el('select'),counter=el('small','0 / 300'),label=el('label','قالب رد اختياري');input.required=true;input.maxLength=300;input.rows=3;input.placeholder='معاينة وتعديل الرد داخل البوابة فقط';
   for(const option of replyChoices(d.kind))choice.append(new Option(option.label,option.key));label.append(choice);
   const count=()=>counter.textContent=input.value.length+' / 300';choice.onchange=()=>{if(!choice.value)return;if(input.value.trim()&&!confirm('استبدال النص الحالي بالقالب المختار؟')){choice.value='';return;}input.value=templateText(choice.value,d.kind);count();};input.oninput=count;
@@ -65,7 +65,7 @@ async function load(c){
   });};r.append(f);}box.append(r);
  }
 }
-$('lookup').onsubmit=e=>{e.preventDefault();if(busy||auth.currentUser?.uid!==ownerUid)return;const f=e.currentTarget,branch=f.elements.branch.value.trim(),uid=f.elements.uid.value.trim();if(!validBranch(branch)||!validReference(uid)){status('تحقق من رمز الفرع ومعرف الحساب.');return;}wipe();const c={branch,uid,epoch};ctx=c;master.refresh();work(c,()=>load(c));};
+$('lookup').onsubmit=e=>{e.preventDefault();if(busy||auth.currentUser?.uid!==ownerUid)return;const f=e.currentTarget,branch=f.elements.branch.value.trim(),uid=f.elements.uid.value.trim();if(!validBranch(branch)||!validReference(uid)){status('تحقق من رمز المحل ومعرف الحساب.');return;}wipe();const c={branch,uid,epoch};ctx=c;master.refresh();work(c,()=>load(c));};
 $('refresh').onclick=()=>{if(ctx)work(ctx,()=>load(ctx));};
 $('check-contact').onclick=()=>{const c=ctx;if(c)work(c,async()=>{
  const box=$('contact-readiness');box.replaceChildren(el('p','جاري فحص جهة الاتصال...'));
@@ -84,7 +84,7 @@ $('bind').onsubmit=e=>{e.preventDefault();const c=ctx,f=e.currentTarget;if(c)wor
  await fs.setDoc(access(c),{active:true,customerRef,verifiedBy:ownerUid,verifiedAt:fs.serverTimestamp()});if(current(c)){status('تم اعتماد الحساب.');await load(c);}
  });};
 $('revoke').onclick=()=>{const c=ctx;if(c&&confirm('الغاء صلاحية الحساب نهائيا؟ لا يمكن اعادة ربط هذا المعرف من البوابة.'))work(c,async()=>{await fs.updateDoc(access(c),{active:false,revokedAt:fs.serverTimestamp(),revokedBy:ownerUid});if(current(c)){status('تم الغاء الصلاحية.');await load(c);}});};
-$('copy-link').onclick=()=>{const c=ctx;if(c)work(c,async()=>{const link=new URL('./',location.href);link.searchParams.set('branch',c.branch);try{await navigator.clipboard.writeText(link.href);if(current(c))status('تم نسخ الرابط.');}catch{if(current(c))status('رابط الفرع: '+link.href);}});};
+$('copy-link').onclick=()=>{const c=ctx;if(c)work(c,async()=>{const link=new URL('./',location.href);link.searchParams.set('branch',c.branch);try{await navigator.clipboard.writeText(link.href);if(current(c))status('تم نسخ الرابط.');}catch{if(current(c))status('رابط المحل: '+link.href);}});};
 
 let currentQr=null;
 $('show-qr').onclick=()=>{const c=ctx;if(c)work(c,async()=>{await activeBinding(c);if(!current(c))return;const link=new URL('./',location.href);link.searchParams.set('branch',c.branch);const qr=qrcode(0,'M');qr.addData(link.href);qr.make();currentQr=qr.createSvgTag({cellSize:5,margin:20,scalable:true});$('qr-code').innerHTML=currentQr;$('qr-area').hidden=false;});};

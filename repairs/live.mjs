@@ -1,5 +1,5 @@
 import {mountRepairPhotos} from './photos.mjs?v=photo1';
-import {mountInlineMaster} from '../shared/inline-master.mjs?v=inline1';
+import {mountInlineMaster} from '../shared/inline-master.mjs?v=delivery2';
 import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {mountRepairCharge} from './charge.mjs?v=20261223-3';
 import {mountRepairParts} from './parts-warranty.mjs?v=inline-master1';

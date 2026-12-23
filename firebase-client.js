@@ -1,4 +1,4 @@
-import './quick-fab.mjs?v=1';
+import './quick-fab.mjs?v=delivery2';
 import {isCutoverMarker,matchesArchivedSource} from './foundation/store-cutover.mjs?v=1';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
