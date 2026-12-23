@@ -109,3 +109,18 @@ body>.foundation-head~.foundation-wrap{padding-block-start:1.2rem}
 @media(max-width:720px){.unified-staff .unified-rail{position:static;transform:none;width:auto;height:auto;max-height:none;overflow:visible;padding:10px 12px}.unified-staff .unified-rail>.brand{padding:0 0 .5rem}.unified-rail nav{display:flex;gap:.35rem;overflow:auto;padding:.4rem 0}.unified-rail nav a{white-space:nowrap}}
 
 #sidebar .nav-section{border:0;border-bottom:1px solid #fff1;padding:0 0 .35rem;margin:0}#sidebar .nav-section>summary{display:flex;align-items:center;justify-content:space-between;cursor:pointer;min-height:38px;list-style:none;margin:.25rem .35rem;font-size:.74rem;color:#f4c6d4}#sidebar .nav-section>summary::-webkit-details-marker{display:none}#sidebar .nav-section>summary:after{content:'+';font:700 17px Arial;color:#e69eb6}#sidebar .nav-section[open]>summary:after{content:'−'}#sidebar .nav-section:focus-within>summary{color:white}#sidebar .nav-section button{white-space:normal}#sidebar nav button span{line-height:1.4}.workspace-hero-actions{flex-wrap:wrap}.catch-auth-card>a{display:inline-block;color:#8d2344;margin-top:1rem;font-size:.82rem;text-decoration:underline} .unified-module-frame{min-height:480px}
+
+/* Brand refresh from the supplied CATCH Mobile logo. */
+:root{--brand:#b91a23;--brand-strong:#6b151e;--sidebar:#301015;--soft:#fbe9e9;--bg:#f9f4f3;--border:#ebdada;--text:#2a191a;--muted:#6d595b;--ws-focus:#ca1921;--ws-trim:#e9b7ba}
+[data-theme=dark]{--brand:#ca454c;--brand-strong:#a41720;--sidebar:#261014;--soft:#49262a;--bg:#24191b;--card:#2f2022;--border:#58373a;--text:#faeeee;--muted:#d8b5b5;--ws-focus:#ff9da0;--ws-trim:#774348}
+.catch-auth{background:radial-gradient(ellipse at 72% 26%,#ca192153,transparent 49%),#301015}
+.catch-auth-card{border-color:#e9b7ba}
+.catch-auth-logo,.catch-brand-logo{display:block;object-fit:contain;flex:none;border:1px solid #ffffff36;box-shadow:0 5px 20px #2c0c1266}
+.catch-auth-logo{width:124px;height:124px;margin:0 auto;border-radius:20px}
+.catch-brand-logo{width:76px;height:76px;border-radius:13px}
+#sidebar .brand,#staff-home .brand{align-items:center;gap:10px;direction:rtl;justify-content:flex-start}
+#sidebar .brand strong,#staff-home .brand strong{font-family:Almarai,Tahoma,Arial,sans-serif;font-size:.86rem;letter-spacing:0;line-height:1.5;color:#fff}
+#sidebar .brand small,#staff-home .brand small{font-size:.49rem;letter-spacing:.09em;color:#f3bfc1;display:block}
+#sidebar nav button:is(:hover,.active){background:#6b151e;color:#fff}
+#sidebar nav svg{color:#ff9da0}
+@media(max-width:720px){#staff-home .catch-brand-logo{width:50px;height:50px;border-radius:9px}.catch-auth-logo{width:110px;height:110px}}
