@@ -1,4 +1,4 @@
-import {mountExchangeReversal} from './exchange-reversal.mjs';
+import {mountExchangeReversal} from './exchange-reversal.mjs?v=print2';
 import * as reversalFs from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';

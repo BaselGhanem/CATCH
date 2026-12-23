@@ -1,3 +1,4 @@
+import {printReceiptDocument} from '../shared/receipt-print.mjs?v=print2';
 import {mountInlineMaster} from '../shared/inline-master.mjs?v=ops2';
 import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {postSparkBranchSale} from './branch-spark-store.mjs?v=cashlink1';
@@ -382,7 +383,7 @@ async function showReceipt(id){
   const snap=await getDocFromServer(ref('branches',b.id,'salesReceipts',id));if(g!==generation)return;
   const r=snap.data();if(!r||!receiptFormats.includes(r.format)||!Number.isSafeInteger(r.total))throw Error('الفاتورة غير متاحة.');
   const lines=r.format==='spark-v3'?[r.a,r.b,r.c]:r.format==='spark-v2'?[r.a,r.b]:[r];if(lines.some(l=>!l||!Number.isSafeInteger(l.qty)||!Number.isSafeInteger(l.total)||!Number.isSafeInteger(l.tax)))throw Error('تفاصيل الفاتورة غير مكتملة.');
-  const sheet=e('div');sheet.className='ci-sheet';const head=child(sheet,'div',null,'ci-head'),mark=child(head,'div',null,'ci-ident');child(mark,'span','C','ci-mark');const ident=child(mark,'div');child(ident,'strong','CATCH MOBILE','ci-name');child(ident,'small',b.name,'ci-caption');
+  const sheet=e('div');sheet.className='ci-sheet';const head=child(sheet,'div',null,'ci-head'),mark=child(head,'div',null,'ci-ident');const logo=child(mark,'img',null,'ci-receipt-logo');logo.src=new URL('../assets/catch-mobile-logo.jpeg',import.meta.url).href;logo.alt='CATCH Mobile';const ident=child(mark,'div');child(ident,'strong','CATCH MOBILE','ci-name');child(ident,'small',b.name,'ci-caption');
   if(profile.role==='owner'||profile.permissions?.includes('customer.read')){try{const link=(await getDocFromServer(ref('branches',b.id,'saleCustomerLinks',id))).data();if(g!==generation)return;if(link){const c=cashCustomers.find(x=>x.id===link.customerId);child(head,'p','العميل: '+(c?.displayName??link.customerId),'ci-sub');}}catch{/* No identity inferred from a failed read. */}}
   const doc=child(head,'div',null,'ci-doc');child(doc,'h2','فاتورة بيع');child(doc,'span','#'+receiptNumber(r.number),'ci-ref');
   const main=child(sheet,'div',null,'ci-main'),meta=child(main,'dl',null,'ci-meta');for(const [k,v] of [['الفرع',b.name],['التاريخ',r.at?.toDate?.().toLocaleString('ar-JO',{timeZone:'Asia/Amman'})||'—'],['المرجع',id]])sumLine(meta,k,v);
@@ -395,7 +396,15 @@ async function showReceipt(id){
   $('receipt-sheet').replaceChildren(sheet);if(!$('receipt-dialog').open)$('receipt-dialog').showModal();
  }catch(e){if(g===generation)status('تعذر عرض الفاتورة: '+e.message);}
 }
-$('close-receipt').onclick=()=>$('receipt-dialog').close();$('print-receipt').onclick=()=>{document.body.classList.remove('thermal-print');window.print();};$('thermal-receipt').onclick=()=>{const css=document.createElement('style');css.textContent='@page{size:auto;margin:3mm}';document.head.append(css);document.body.classList.add('thermal-print');try{window.print();}finally{document.body.classList.remove('thermal-print');css.remove();}};
+$('close-receipt').onclick=()=>$('receipt-dialog').close();
+function printLoadedReceipt(format){
+ const sheet=$('receipt-sheet').querySelector('.ci-sheet'),g=generation;
+ if(!sheet||!$('receipt-dialog').open||!account)return;
+ const buttons=[$('print-receipt'),$('thermal-receipt')];buttons.forEach(b=>b.disabled=true);
+ printReceiptDocument(sheet,{format,title:'CATCH receipt',current:()=>g===generation&&!!account&&$('receipt-dialog').open&&$('receipt-sheet').contains(sheet)})
+  .catch(e=>status(e.message)).finally(()=>buttons.forEach(b=>b.disabled=false));
+}
+$('print-receipt').onclick=()=>printLoadedReceipt('a4');$('thermal-receipt').onclick=()=>printLoadedReceipt('thermal');
 $('load-receipts').onclick=async()=>{
  if(!branch||!account||$('load-receipts').disabled)return;
  const g=generation,b=branch.id;const target=$('receipts');$('load-receipts').disabled=true;target.replaceChildren(e('p','جاري تحميل الفواتير…'));

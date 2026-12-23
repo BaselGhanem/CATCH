@@ -1,3 +1,4 @@
+import {postedExchangeReversalReceipt,printReceiptDocument} from '../shared/receipt-print.mjs?v=print2';
 // Exchange reversal is independent of return, sale, and payout source records.
 const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
 const validId=s=>/^[A-Za-z0-9_.-]{1,128}$/.test(s)&&!['.','..'].includes(s);
@@ -31,6 +32,9 @@ export function mountExchangeReversal({container,db,fs,branch,uid,owner,canRevie
   result.replaceChildren(summary);
   if(rev.exists()){
    result.append(el('strong','تم توثيق الغاء الاستبدال وارجاع المخزون. لا تعني هذه الحركة ان الفرق قد رُد ماليا.'));
+   for(const [format,label] of [['a4','طباعة سند الالغاء A4 / PDF'],['thermal','طباعة حرارية (اختر 80mm)']]){
+    result.append(button(label,async()=>{const fresh=(await fs.getDocFromServer(revRef)).data();if(!active()||selected!==id||!fresh||fresh.saleNumber!==s.number||fresh.sku!==s.sku||fresh.serial!==s.serial||fresh.inSku!==s.inSku||fresh.inImei!==s.inImei||fresh.total!==s.total||fresh.tax!==s.tax||fresh.tradeCredit!==s.tradeCredit||paymentMethods.some(k=>fresh.paid?.[k]!==s.paid[k]))throw Error('تعذر مطابقة سجل الالغاء مع الفاتورة الاصلية.');await printReceiptDocument(postedExchangeReversalReceipt(branch,id,fresh),{format,title:'CATCH exchange reversal '+id,current:()=>active()&&selected===id});}));
+   }
    const payouts=await Promise.all(paymentMethods.map(k=>fs.getDocFromServer(fs.doc(revRef,'payouts',k))));
    if(!active()||id!==selected)return;
    for(let n=0;n<paymentMethods.length;n++){

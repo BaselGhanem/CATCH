@@ -1,3 +1,4 @@
+import {postedReturnReceipt,printReceiptDocument} from '../shared/receipt-print.mjs?v=print2';
 import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
@@ -58,6 +59,20 @@ async function openRequest(b,id,current){
  const reviewer=profile.role==='owner'||(profile.role==='branch_manager'&&profile.permissions?.includes('sales.approve'));
  $('decision').hidden=!(reviewer&&d.actor!==actor()&&d.status==='pending');
  $('post').hidden=!(d.status==='approved'&&(profile.role==='owner'||d.actor===actor()));
+ if(d.status==='approved'){
+  let posted;try{posted=await getDocFromServer(ref(b,'approvedReturns',id));}catch(err){if(err?.code==='permission-denied'){if(current()&&opened?.id===id){$('details').append(document.createElement('br'),document.createTextNode('السند غير متاح للطباعة من هذا الحساب.'));}return;}throw err;}
+  if(!current()||f('branch')!==b||opened?.id!==id)return;
+  if(posted.exists()){
+   const r=posted.data();if(r.saleId!==x.saleId||r.sku!==x.sku||r.qty!==x.qty||r.condition!==x.condition)throw Error('تعذر مطابقة السند المسجل.');
+   $('post').hidden=true;
+   $('details').append(document.createElement('br'),document.createTextNode('المرتجع مسجل | '+money(r.total)));
+   for(const [format,label] of [['a4','طباعة سند المرتجع A4 / PDF'],['thermal','طباعة حرارية (اختر 80mm)']]){
+    const btn=document.createElement('button');btn.type='button';btn.textContent=label;
+    btn.onclick=()=>work(async still=>{const fresh=(await getDocFromServer(ref(b,'approvedReturns',id))).data();if(!still()||opened?.id!==id||f('branch')!==b||!fresh||fresh.saleId!==x.saleId||fresh.sku!==x.sku||fresh.qty!==x.qty||fresh.condition!==x.condition)throw Error('تعذر مطابقة السند المسجل.');await printReceiptDocument(postedReturnReceipt(b,id,fresh),{format,title:'CATCH return '+id,current:()=>still()&&opened?.id===id&&f('branch')===b});});
+    $('details').append(btn);
+   }
+  }
+ }
 }
 $('open').onsubmit=e=>{e.preventDefault();work(async current=>{
  const b=f('branch'),id=f('rid');if(!bOk(b)||!safe(id))throw Error('راجع رمز الفرع ومعرف الطلب.');
@@ -76,5 +91,5 @@ $('decision').onsubmit=e=>{e.preventDefault();const action=e.submitter?.value;wo
 $('post').onclick=()=>work(async current=>{
  if(!opened||opened.b!==f('branch'))return;const {b,id}=opened;
  const r=await postBranchReturn(db,b,actor(),id);
- if(current()){$('post').hidden=true;status('المرتجع مسجل بقيمة '+money(r.total)+'. لم يتم تحويل مبلغ.');}
+ if(current()){await openRequest(b,id,current);status('المرتجع مسجل بقيمة '+money(r.total)+'. لم يتم تحويل مبلغ.');}
 });
