@@ -2,6 +2,7 @@ import {doc,collection,query,limit,getDocsFromServer,runTransaction,serverTimest
 import {signedFils,reconcileAmounts,tenderEvidence,fingerprint,sameEvidence,channels} from './reconciliation-model.mjs?v=20261223-3';
 import {localDay} from './model.mjs?v=20261223-3';
 import {exportXlsx} from '../exports/xlsx.mjs';
+import {bindStatementMatch} from './statement-match-ui.mjs?v=20261223-4';
 const $=id=>document.getElementById(id),el=(t,v)=>{const e=document.createElement(t);e.textContent=v;return e;};
 const money=n=>(n/1000).toLocaleString('en-JO',{minimumFractionDigits:3,maximumFractionDigits:3})+' JOD';
 const labels={bank:'بنك',cash:'نقد',card:'بطاقة',cliq:'CliQ'};
@@ -12,7 +13,8 @@ export function bindReconciliation({db,context,report,can,run,notify,loadReport}
  const ref=(b,id)=>doc(db,'erp','catchmobile','branches',b,'tenderReconciliations',id);
  const col=b=>collection(db,'erp','catchmobile','branches',b,'tenderReconciliations');
  const allowed=()=>can('recon.read'),writer=()=>can('recon.write'),reviewer=()=>can('recon.review');
- function clearEvidence(){evidence=null;$('reconSnapshot').replaceChildren();$('reconForm').hidden=true;$('reconSave').disabled=true;}
+ const statement=bindStatementMatch({getEvidence:()=>evidence,valid,can:allowed,notify,run});
+ function clearEvidence(){statement.reset();evidence=null;$('reconSnapshot').replaceChildren();$('reconForm').hidden=true;$('reconSave').disabled=true;}
  function reset(){++revision;records=[];clearEvidence();$('reconRows').replaceChildren();$('reconExport').disabled=true;$('reconForm').reset();}
  function update(){$('reconTab').hidden=!allowed();$('reconPrepare').hidden=!writer();}
  async function current(x,k){
@@ -38,7 +40,7 @@ export function bindReconciliation({db,context,report,can,run,notify,loadReport}
   const x=t(),k=$('reconChannel').value;check(writer(),'صلاحية التسجيل مطلوبة');clearEvidence();
   // An explicit request for fresh sources, not a background read or persisted change.
   await loadReport();if(!valid(x))return;
-  const e=await current(x,k);if(!valid(x))return;evidence={t:x,channel:k,...e};$('reconForm').hidden=false;preview();
+  const e=await current(x,k);if(!valid(x))return;evidence={t:x,channel:k,...e};$('reconForm').hidden=false;statement.show();preview();
  }
  async function submit(){
   const x=evidence;if(!x||!valid(x.t)||!writer())return;

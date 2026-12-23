@@ -2,11 +2,11 @@ import {repairReceivablesAsOf} from './repair-finance-model.mjs?v=20261223-3';
 import {bindRepairFinance} from './repair-finance.mjs?v=20261223-3';
 import {bindPlanning} from './planning.mjs';
 import {registeredTax} from './tax-evidence.mjs';
-import {bindReconciliation} from './reconciliation.mjs?v=20261223-3';
+import {bindReconciliation} from './reconciliation.mjs?v=20261223-4';
 import {bindPayroll} from './payroll.mjs';
-import {receivableAsOf,payableAsOf,periodStatement} from './statements.mjs?v=20261223-3';
+import {receivableAsOf,payableAsOf,periodStatement} from './statements.mjs?v=20261223-ap';
 import {bindSettlements} from './settlements.mjs';
-import {bindSupplier} from './supplier-payments.mjs';
+import {bindSupplier} from './supplier-payments.mjs?v=20261223-ap';
 import {bindCash} from './cash.mjs?v=20261223-3';
 import {exportXlsx} from '../exports/xlsx.mjs';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
@@ -116,30 +116,30 @@ async function through(b,name,date){
  if(snap.size>1000)throw Error('مصدر '+name+' يتجاوز الحد الآمن للقراءة؛ لا يعرض رصيد ناقص.');
  return snap.docs.map(d=>({...d.data(),id:d.id})).filter(d=>dayOf(d.at)<=date);
 }
-const arKeys=['principal','paid','outstanding','current','days30','days60','days90','over90'],apKeys=['received','returned','paid','owing','credit','current','days30','days60','days90','over90'];
-const arLabels=['اصل الذمة','مدفوع','متبقي','غير مستحق','1-30 يوم','31-60 يوم','61-90 يوم','+90 يوم'],apLabels=['استلام','مردود','مدفوع','متبقي','رصيد لصالحنا','اليوم','1-30 يوم','31-60 يوم','61-90 يوم','+90 يوم'];
+const arKeys=['principal','paid','outstanding','current','days30','days60','days90','over90'],apKeys=['received','returned','paid','owing','credit','current','days30','days60','days90','over90','unknownDue'];
+const arLabels=['اصل الذمة','مدفوع','متبقي','غير مستحق','1-30 يوم','31-60 يوم','61-90 يوم','+90 يوم'],apLabels=['استلام','مردود','مدفوع','متبقي','رصيد لصالحنا','غير متاخر','1-30 يوم','31-60 يوم','61-90 يوم','+90 يوم','استحقاق غير محدد'];
 async function loadAging(){
  const t=store(),date=$('to').value;if(!t.b||!date||date>today)throw Error('حدد تاريخا حتى اليوم.');
  if(!has('finance.read'))throw Error('صلاحية المالية مطلوبة.');
  agingReport=null;$('agingExport').disabled=true;
  for(const k of ['agedRows','agedDetails','repairAgedRows','payableRows','payableDetails'])$(k).replaceChildren();
  const ar=has('customer.read')?Promise.all(['installmentSchedules','installmentPayments'].map(k=>through(t.b,k,date))).then(([p,x])=>receivableAsOf(p,x,date)):Promise.reject(Error('صلاحية العملاء مطلوبة'));
- const ap=has('purchase.read')&&has('cost.read')?Promise.all(['procPostedReceipts','procPostedReturns','supplierPaymentReceipts'].map(k=>through(t.b,k,date))).then(([r,x,y])=>payableAsOf(r,x,y,date)):Promise.reject(Error('صلاحية المشتريات والتكلفة مطلوبة'));
+ const ap=has('purchase.read')&&has('cost.read')?Promise.all(['procPostedReceipts','procPostedReturns','supplierPaymentReceipts','supplierReceiptTerms'].map(k=>through(t.b,k,date))).then(([r,x,y,z])=>payableAsOf(r,x,y,date,z)):Promise.reject(Error('صلاحية المشتريات والتكلفة مطلوبة'));
  const repair=Promise.all(['repairCharges','repairPaymentReceipts'].map(k=>through(t.b,k,date))).then(([r,p])=>repairReceivablesAsOf(r,p,date,dayOf));
  say('جاري احتساب الارصدة حتى '+date);
  const [a,b,g]=await Promise.allSettled([ar,ap,repair]);if(!valid(t))return;
  const render=(r,head,detail,keys,labels,groupKey,detailCols)=>{
   if(r.status==='rejected'){$(head).textContent='غير متاح: '+(r.reason?.code==='permission-denied'?'صلاحية المصدر غير متاحة':r.reason?.message??'تعذر القراءة');return null;}
   const x=r.value;table($(head),[groupKey==='customer'?'العميل':'المورد',...labels], [['الاجمالي',...keys.map(k=>money(x.totals[k]))],...x.groups.map(g=>[g[groupKey],...keys.map(k=>money(g[k]))])]);
-  table($(detail),[...detailCols.map(c=>c[1]),...labels],x.rows.map(g=>[...detailCols.map(c=>g[c[0]]??''),...keys.map(k=>money(g[k]))]));return x;
+  table($(detail),[...detailCols.map(c=>c[1]),...labels],x.rows.map(g=>[...detailCols.map(c=>g[c[0]]??(c[0]==='dueDate'?'غير محدد':'')),...keys.map(k=>money(g[k]))]));return x;
  };
- agingReport={branch:t.b,date,ar:render(a,'agedRows','agedDetails',arKeys,arLabels,'customer',[['customer','العميل'],['id','مرجع الخطة'],['date','التاريخ']]),ap:render(b,'payableRows','payableDetails',apKeys,apLabels,'supplier',[['supplier','المورد'],['invoice','فاتورة المورد'],['id','السند'],['date','التاريخ']])};
+ agingReport={branch:t.b,date,ar:render(a,'agedRows','agedDetails',arKeys,arLabels,'customer',[['customer','العميل'],['id','مرجع الخطة'],['date','التاريخ']]),ap:render(b,'payableRows','payableDetails',apKeys,apLabels,'supplier',[['supplier','المورد'],['invoice','فاتورة المورد'],['id','السند'],['date','التاريخ'],['dueDate','تاريخ الاستحقاق']])};
  if(g.status==='fulfilled'){agingReport.repair=g.value;const z=g.value;table($('repairAgedRows'),['مرجع الاستلام','تاريخ توثيق المقابل','قيمة الصيانة','المقبوض','المتبقي'],[['الاجمالي','',money(z.totals.amount),money(z.totals.paid),money(z.totals.remaining)],...z.rows.map(x=>[x.id,x.date,money(x.amount),money(x.paid),money(x.remaining)])]);}
  else {$('repairAgedRows').textContent='غير متاح: '+(g.reason?.code==='permission-denied'?'صلاحية المصدر غير متاحة':g.reason?.message??'تعذر القراءة');}
  $('agingExport').disabled=!(agingReport.ar||agingReport.ap||agingReport.repair);say('تم احتساب المصادر المتاحة حتى '+date+'.');
 }
 $('agingLoad').onclick=()=>work(loadAging);
-$('agingExport').onclick=()=>{if(!agingReport)return;const {ar,ap,repair,date,branch}=agingReport;const rows=[];if(!ar)rows.push(['عميل','Unavailable']);if(!ap)rows.push(['مورد','Unavailable']);if(!repair)rows.push(['صيانة','Unavailable']);if(ar)for(const r of ar.rows)rows.push(['عميل',r.customer,r.id,r.date,r.principal/1000,0,r.paid/1000,r.outstanding/1000,0,...arKeys.slice(3).map(k=>r[k]/1000)]);if(ap)for(const r of ap.rows)rows.push(['مورد',r.supplier,r.id,r.date,r.received/1000,r.returned/1000,r.paid/1000,r.owing/1000,r.credit/1000,...apKeys.slice(5).map(k=>r[k]/1000)]);if(repair)for(const r of repair.rows)rows.push(['صيانة','مرجع الاستلام',r.id,r.date,r.amount/1000,0,r.paid/1000,r.remaining/1000,0]);exportXlsx('CATCH-aging-'+date,'As of '+date,['Branch','As of','Type','Account','Document','Date','Original','Returns','Paid','Outstanding','Supplier credit','Current','1-30','31-60','61-90','90+'],rows.map(r=>[branch,date,...r]),{moneyColumns:[6,7,8,9,10,11,12,13,14,15]});};
+$('agingExport').onclick=()=>{if(!agingReport)return;const {ar,ap,repair,date,branch}=agingReport;const rows=[];if(!ar)rows.push(['عميل','Unavailable']);if(!ap)rows.push(['مورد','Unavailable']);if(!repair)rows.push(['صيانة','Unavailable']);if(ar)for(const r of ar.rows)rows.push(['عميل',r.customer,r.id,r.date,r.principal/1000,0,r.paid/1000,r.outstanding/1000,0,...arKeys.slice(3).map(k=>r[k]/1000)]);if(ap)for(const r of ap.rows)rows.push(['مورد',r.supplier,r.id,r.date,r.received/1000,r.returned/1000,r.paid/1000,r.owing/1000,r.credit/1000,...apKeys.slice(5).map(k=>r[k]/1000),r.dueDate??'Unavailable']);if(repair)for(const r of repair.rows)rows.push(['صيانة','مرجع الاستلام',r.id,r.date,r.amount/1000,0,r.paid/1000,r.remaining/1000,0]);exportXlsx('CATCH-aging-'+date,'As of '+date,['Branch','As of','Type','Account','Document','Date','Original','Returns','Paid','Outstanding','Supplier credit','Current','1-30','31-60','61-90','90+','Unknown due amount','Contractual due date'],rows.map(r=>[branch,date,...r]),{moneyColumns:[6,7,8,9,10,11,12,13,14,15,16]});};
 $('statementExport').onclick=()=>{if(!statementReport)return;const x=statementReport;exportXlsx('CATCH-activity-'+$('to').value,'Documented activity',['Branch','From','To','Category','Metric','Amount JOD','Coverage'],[['Sales','Net sales ex tax',x.netSales===null?'Unavailable':x.netSales/1000,'Sales only'],['Sales','Net cost',x.cost===null?'Unavailable':x.cost/1000,'Sales only'],['Sales','Gross margin',x.margin===null?'Unavailable':x.margin/1000,'Sales only'],['Sales','Recorded expenses',x.expenses===null?'Unavailable':x.expenses/1000,'Posted expenses only'],['Payroll','Net wages paid',x.payrollPaid===null?'Unavailable':x.payrollPaid/1000,'Cash disbursement, not accrual'],['Sales','Contribution',x.contribution===null?'Unavailable':x.contribution/1000,'Not net profit'],...x.tender.flatMap(r=>[['Tender',r.account+' inflow',r.inflow/1000,x.cashCoverage?'Documented sources':'Partial sources'],['Tender',r.account+' outflow',r.outflow/1000,x.cashCoverage?'Documented sources':'Partial sources'],['Tender',r.account+' net',r.net/1000,'Not account balance']])].map(r=>[$('branch').value,$('from').value,$('to').value,...r]),{moneyColumns:[5]});};
 function supplierReport(purchases,returns,payments){
  const t=$('supplierRows'),d=$('supplierDetails');t.replaceChildren();d.replaceChildren();

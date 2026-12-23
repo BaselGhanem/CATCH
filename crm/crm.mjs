@@ -27,7 +27,7 @@ async function page(reset=false){
 }
 function editor(r){
  $('contact').hidden=!can('customer.write');$('display-name').value=r?.displayName||'';$('mobile').value=r?.mobile||'';
- $('archive').checked=r?.archived===true;$('archive-field').hidden=!r||member?.role!=='owner';
+ $('wholesale').checked=r?.wholesale===true;$('wholesale-field').hidden=member?.role!=='owner';$('archive').checked=r?.archived===true;$('archive-field').hidden=!r||member?.role!=='owner';
  $('selected').textContent=r?r.displayName:(can('customer.write')?'اضف بيانات جهة اتصال جديدة.':'اختر جهة اتصال.');
  $('details').hidden=!r;
 }
@@ -60,7 +60,7 @@ $('contact').onsubmit=async x=>{
  if(!id||!displayName||displayName.length>120||mobile.length<7||mobile.length>24||!/^([0-9+() -]+)$/.test(mobile)||(mobile.match(/[0-9]/g)||[]).length<7){status('راجع اسم العميل ورقم الهاتف.');return;}
  busy=true;$('save').disabled=true;const ref=doc(list(b,'crmContacts'),id), now=serverTimestamp();
  const update={displayName,mobile,updatedBy:uid,updatedAt:now};
- if(member.role==='owner'&&r)update.archived=$('archive').checked;
+ if(member.role==='owner'){update.wholesale=$('wholesale').checked;if(r)update.archived=$('archive').checked;}
  try{
   if(r)await updateDoc(ref,update);
   else await setDoc(ref,{...update,createdBy:uid,createdAt:now,archived:false});

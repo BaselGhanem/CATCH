@@ -16,3 +16,8 @@
 .plan-kpi small{display:block;margin-top:7px;opacity:.8}.plan-progress{height:7px;background:#8a727733;border-radius:10px;overflow:hidden;margin-top:14px}.plan-progress>div{height:100%;border-radius:10px;transition:width .4s ease}.plan-good{background:#2b9c83}.plan-warn{background:#d88b4a}
 
 #repairPaymentList{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr));gap:12px}#repairPaymentList article{padding:16px;border:1px solid #d7c4ce;border-radius:14px}#repairPaymentList button{margin-block:6px;margin-inline-end:5px}#repairChargeInfo:not(:empty){padding:16px;border-radius:16px;background:#8a727711}#repairChargeInfo strong{font-size:1.15rem}
+/* External statement matching: localized, responsive, document-level evidence only. */
+#statementLinePanel{margin-block:1rem;background:linear-gradient(145deg,#fff,#faf5f7)}
+#statementSummary{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:.7rem;margin:.85rem 0}
+.statement-metric{padding:.8rem;border:1px solid #e8dae0;border-radius:13px;background:white}.statement-metric span{font-size:.85rem;color:#715c64;display:block}.statement-metric strong{font-size:1.2rem;color:#60132f}
+.statement-table{overflow:auto;max-height:480px;margin-block:.6rem;border-radius:12px}.statement-table table{width:100%;min-width:740px;border-collapse:collapse;background:#fff;font-size:.9rem}.statement-table th,.statement-table td{padding:.62rem;border-bottom:1px solid #eadfe4;text-align:start;overflow-wrap:anywhere}.statement-table thead th{position:sticky;top:0;background:#f6e9ee;z-index:1}.statement-table tr[data-status="matched"] td:first-child{color:#176448;font-weight:bold}.statement-table tr:not([data-status="matched"]) td:first-child{color:#98572a;font-weight:bold}

@@ -13,12 +13,23 @@ export function receivableAsOf(plans,payments,asOf){
  const groups=new Map();for(const r of rows){const g=groups.get(r.customer)??{customer:r.customer,principal:0,paid:0,outstanding:0,...zero()};for(const k of ['principal','paid','outstanding',...bands])g[k]+=r[k];groups.set(r.customer,g);}
  return {rows:rows.sort((a,b)=>b.outstanding-a.outstanding),groups:[...groups.values()].sort((a,b)=>b.outstanding-a.outstanding),totals:rows.reduce((a,r)=>{for(const k of ['principal','paid','outstanding',...bands])a[k]+=r[k];return a;},{principal:0,paid:0,outstanding:0,...zero()})};
 }
-export function payableAsOf(receipts,returns,payments,asOf){
+export function payableAsOf(receipts,returns,payments,asOf,terms=[]){
  const m=unique(receipts,r=>{check(id(r.supplierId)&&num(r.qty)&&r.qty>0&&num(r.costFils)&&num(r.totalFils)&&r.totalFils===r.qty*r.costFils&&date(r.at,asOf),'سند استلام غير مكتمل');return {r,returned:0,paid:0};});
  unique(returns,x=>{const a=m.get(x.receiptId);check(a&&x.supplierId===a.r.supplierId&&x.sku===a.r.sku&&x.costFils===a.r.costFils&&num(x.qty)&&x.qty>0&&num(x.totalFils)&&x.totalFils===x.qty*x.costFils&&date(x.at,asOf)>=dayOf(a.r.at),'مردود مشتريات غير مطابق');a.returned+=x.totalFils;});
  unique(payments,x=>{const a=m.get(x.receiptId);check(a&&x.supplierId===a.r.supplierId&&num(x.amount)&&x.amount>0&&methods.includes(x.method)&&id(x.approvedBy)&&x.actor!==x.approvedBy&&date(x.at,asOf)>=dayOf(a.r.at),'دفعة مورد غير مطابقة');a.paid+=x.amount;});
- const rows=[];for(const [id,{r,returned,paid}] of m){check(returned<=r.totalFils&&paid<=r.totalFils,'تجاوز قيمة سند الاستلام');const net=r.totalFils-returned,owing=Math.max(0,net-paid),credit=Math.max(0,paid-net),d=dayOf(r.at),age=Math.floor((Date.parse(asOf)-Date.parse(d))/86400000),k=age<=0?'current':age<=30?'days30':age<=60?'days60':age<=90?'days90':'over90';rows.push({id,supplier:r.supplierId,invoice:r.supplierInvoice,date:d,received:r.totalFils,returned,paid,owing,credit,...zero(),[k]:owing});}
- const keys=['received','returned','paid','owing','credit',...bands],base=()=>Object.fromEntries(keys.map(k=>[k,0])),groups=new Map(),totals=base();for(const r of rows){const g=groups.get(r.supplier)??{supplier:r.supplier,...base()};for(const k of keys){g[k]+=r[k];totals[k]+=r[k];}groups.set(r.supplier,g);}
+ const documented=unique(terms,t=>{
+  const r=m.get(t.id)?.r, raw=t.dueAt?.toDate?.()??(t.dueAt instanceof Date?t.dueAt:null);
+  check(r&&t.supplierId===r.supplierId&&id(t.actor)&&id(t.evidence)&&t.evidence.length<=300&&date(t.at,asOf)>=dayOf(r.at)&&raw&&Number.isFinite(raw.getTime())&&raw.toISOString().endsWith('T00:00:00.000Z')&&raw.getUTCFullYear()>=2000&&raw.getUTCFullYear()<2100,'شروط استحقاق غير مطابقة');
+  return raw.toISOString().slice(0,10);
+ });
+ const rows=[];for(const [id,{r,returned,paid}] of m){
+  check(returned<=r.totalFils&&paid<=r.totalFils,'تجاوز قيمة سند الاستلام');
+  const net=r.totalFils-returned,owing=Math.max(0,net-paid),credit=Math.max(0,paid-net),d=dayOf(r.at),dueDate=documented.get(id)??null;
+  const age=dueDate===null?null:Math.floor((Date.parse(asOf)-Date.parse(dueDate))/86400000);
+  const k=age===null?'unknownDue':age<=0?'current':age<=30?'days30':age<=60?'days60':age<=90?'days90':'over90';
+  rows.push({id,supplier:r.supplierId,invoice:r.supplierInvoice,date:d,dueDate,received:r.totalFils,returned,paid,owing,credit,...zero(),unknownDue:0,[k]:owing});
+ }
+ const keys=['received','returned','paid','owing','credit',...bands,'unknownDue'],base=()=>Object.fromEntries(keys.map(k=>[k,0])),groups=new Map(),totals=base();for(const r of rows){const g=groups.get(r.supplier)??{supplier:r.supplier,...base()};for(const k of keys){g[k]+=r[k];totals[k]+=r[k];}groups.set(r.supplier,g);}
  return {rows:rows.sort((a,b)=>b.owing-a.owing),groups:[...groups.values()].sort((a,b)=>b.owing-a.owing),totals};
 }
 export function periodStatement(result,profitAllowed){

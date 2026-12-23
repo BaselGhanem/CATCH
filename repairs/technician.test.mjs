@@ -1,0 +1,10 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {finalQualityEvidence as proof} from './technician.mjs';
+const at=n=>({toMillis:()=>n});
+const head={technicianUid:'tech',version:2,at:at(100)};
+const life={state:'delivered',version:9,lastEventId:'delivery'};
+const q={id:'quality',actor:'tech',from:'repairing',to:'quality',version:7,at:at(150)};
+const d={id:'delivery',actor:'manager',from:'ready',to:'delivered',version:9,at:at(200)};
+test('exact final quality event by currently assigned technician can be attributed',()=>{assert.deepEqual(proof(head,life,[q,d]),{technicianUid:'tech',assignmentVersion:2,qualityEventId:'quality',qualityAt:q.at,deliveryEventId:'delivery',deliveredAt:d.at});});
+test('assignment is not a delivery and supervisor or previous technician work is not credited',()=>{assert.equal(proof(head,life,[d]),null);assert.equal(proof(head,life,[{...q,actor:'manager'},d]),null);assert.equal(proof(head,life,[{...q,version:5},d]),null);assert.equal(proof({...head,at:at(180)},life,[q,d]),null);assert.equal(proof(head,{...life,state:'ready'},[q,d]),null);assert.equal(proof(head,life,[q,{...d,id:'unknown'}]),null);});

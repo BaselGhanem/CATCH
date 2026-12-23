@@ -1,5 +1,6 @@
 import {mountRepairCharge} from './charge.mjs?v=20261223-3';
 import {mountRepairParts} from './parts-warranty.mjs';
+import {mountTechnician,mountTechnicianReport} from './technician.mjs';
 import {mountLifecycle} from './lifecycle.mjs';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
@@ -41,13 +42,17 @@ async function commit(c,name,data){
 }
 function selectRef(id){const x=$('request').elements.reference;x.value=id;x.focus();}
 function row(title,lines){const r=el('article');r.className='queue-row';r.append(el('strong',title));for(const line of lines)r.append(el('p',line));return r;}
-async function fetchIntakes(c){
- use(c);const res=await fs.getDocsFromServer(fs.query(collection(c,'repairIntakes'),fs.orderBy('at','desc'),fs.limit(25)));use(c);
+async function fetchIntakes(c,id=''){
+ use(c);let res;
+ if(id){const item=await fs.getDocFromServer(fs.doc(collection(c,'repairIntakes'),ref(id)));res=item.exists()?{empty:false,docs:[item]}:{empty:true,docs:[]};}
+ else res=await fs.getDocsFromServer(fs.query(collection(c,'repairIntakes'),fs.orderBy('at','desc'),fs.limit(25)));
+ use(c);
  $('intake-list').replaceChildren(...(res.empty?[el('p','لا توجد استلامات مسجلة.')]:res.docs.map(x=>{
   const d=x.data(),r=row(d.model,[d.issue,'رقم الاستلام: '+x.id,'مرجع العميل: '+d.customerRef,'مستلم | '+time(d.at)]);
   if(c.write){const b=el('button','استخدم مرجع الاستلام');b.type='button';b.onclick=()=>selectRef(x.id);r.append(b);}
   const panel=el('div');r.append(panel);
   mountLifecycle({container:panel,fs,db,branch:c.branch,intakeId:x.id,uid:c.uid,write:c.write,lead:c.review,isCurrent:()=>ctx===c});
+  const tech=el('div');r.append(tech);mountTechnician({container:tech,fs,db,branch:c.branch,intakeId:x.id,uid:c.uid,lead:c.review,owner:c.owner,isCurrent:()=>ctx===c});
   const parts=el('div');r.append(parts);
   mountRepairParts({container:parts,fs,db,branch:c.branch,intakeId:x.id,uid:c.uid,write:c.write,lead:c.review,owner:c.owner,isCurrent:()=>ctx===c});
   if(c.review&&c.write){
@@ -110,7 +115,7 @@ onAuthStateChanged(auth,async user=>{
   const s=await fs.getDocFromServer(fs.doc(db,'members',user.uid));if(auth.currentUser?.uid!==user.uid)return;
   const d=s.data(),owner=d?.role==='owner',grants=Array.isArray(d?.permissions)?d.permissions:[];
   if(d?.active!==true||!owner&&!(grants.includes('branch.read')&&grants.includes('repair.read')))throw Error('لا توجد صلاحية لقراءة الصيانة لهذا الحساب.');
-  member={owner,write:owner||grants.includes('repair.write'),review:owner||d.role==='branch_manager'&&grants.includes('repair.write'),branches:Array.isArray(d.branchIds)?d.branchIds:[]};
+  member={owner,role:d.role,write:owner||grants.includes('repair.write'),review:owner||d.role==='branch_manager'&&grants.includes('repair.write'),branches:Array.isArray(d.branchIds)?d.branchIds:[]};
   const field=$('branch-form').elements.branch;field.value=member.owner?'':member.branches[0]??'';
   $('assigned').textContent=owner?'ادخل رمز فرع فعال.':'الفروع: '+member.branches.join('، ');
   $('branch-form').hidden=false;status('اختر الفرع.');
@@ -121,11 +126,13 @@ $('branch-form').onsubmit=e=>{e.preventDefault();work(async()=>{
  if(!profile||!uid||!/^[a-zA-Z0-9_-]{1,40}$/.test(branch)||!profile.owner&&!profile.branches.includes(branch))throw Error('اختر فرعا مصرحا.');
  const snap=await fs.getDocFromServer(fs.doc(db,'erp','catchmobile','branches',branch));if(auth.currentUser?.uid!==uid)return;
  if(!snap.exists()||snap.data().active!==true)throw Error('الفرع غير فعال.');
- ctx={uid,branch,write:profile.write,review:profile.review,owner:profile.owner};$('workspace').hidden=false;
+ ctx={uid,branch,role:profile.role,write:profile.write,review:profile.review,owner:profile.owner};$('workspace').hidden=false;
  $('branch-label').textContent=snap.data().name||branch;$('intake').reset();$('request').reset();
  $('intake').hidden=!ctx.write;$('intake-readonly').hidden=ctx.write;$('request').hidden=!ctx.write;
  $('scope').value='mine';$('scope').options[1].hidden=!ctx.review;
  $('request-list').replaceChildren();$('intake-list').replaceChildren();
+ $('technician-report')?.remove();const report=el('section');report.id='technician-report';$('workspace').append(report);
+ const c=ctx;mountTechnicianReport({container:report,fs,db,branch,uid,lead:c.review,role:c.role,isCurrent:()=>ctx===c});
  status('تم فتح الفرع. تعرض الطلبات حتى 100 نتيجة مطابقة.');await fetchIntakes(ctx);
 });};
 $('intake').onsubmit=e=>{e.preventDefault();const form=e.currentTarget;work(async()=>{
@@ -146,3 +153,7 @@ $('request').onsubmit=e=>{e.preventDefault();const form=e.currentTarget;work(asy
 });};
 $('request-filter').onsubmit=e=>{e.preventDefault();if(ctx)work(()=>fetchRequests(ctx));};
 $('refresh-intakes').onclick=()=>{if(ctx)work(()=>fetchIntakes(ctx));};
+const findIntake=el('form'),intakeReference=el('input'),intakeLabel=el('label','البحث عن استلام برقم المرجع'),intakeSearch=el('button','فتح الاستلام');
+intakeReference.required=true;intakeReference.maxLength=128;intakeReference.dir='ltr';intakeLabel.append(intakeReference);
+findIntake.append(intakeLabel,intakeSearch);$('refresh-intakes').after(findIntake);
+findIntake.onsubmit=e=>{e.preventDefault();if(ctx)work(()=>fetchIntakes(ctx,intakeReference.value.trim()));};

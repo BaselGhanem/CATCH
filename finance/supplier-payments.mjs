@@ -1,4 +1,4 @@
-import {doc,collection,query,where,limit,getDocFromServer,getDocsFromServer,runTransaction,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
+import {doc,collection,query,where,limit,getDocFromServer,getDocsFromServer,runTransaction,serverTimestamp,Timestamp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import {fils} from './cash-model.mjs';
 const $=id=>document.getElementById(id), el=(tag,txt)=>{const e=document.createElement(tag);e.textContent=txt;return e;};
 const key=s=>typeof s==='string'&&/^[A-Za-z0-9_.-]{1,128}$/.test(s)&&!['.','..'].includes(s);
@@ -18,15 +18,34 @@ export function bindSupplier({db,identity,can,run,notify}){
  const allowed=()=>can('finance.read')&&can('purchase.read')&&can('cost.read');
  const writer=()=>allowed()&&can('finance.write');
  const reviewer=()=>can('reviewSupplier');
- function reset(){++revision;selected=null;$('supplierBalance').replaceChildren();$('supplierPayments').replaceChildren();$('supplierPayForm').hidden=true;$('supplierLookup').reset();}
+ function clearTerms(){$('supplierTermsForm').reset();$('supplierTermsForm').hidden=true;$('supplierTermStatus').textContent='';}
+ function reset(){clearTerms();++revision;selected=null;$('supplierBalance').replaceChildren();$('supplierPayments').replaceChildren();$('supplierPayForm').hidden=true;$('supplierLookup').reset();}
  function showBalance(d,x){$('supplierBalance').replaceChildren(el('strong',d.supplierId+' | '+d.supplierInvoice+' | '+d.sku),el('p','استلام '+money(x.gross)+' | مردود '+money(x.returned)+' | مدفوع '+money(x.settled)),el('p','مبلغ متبقي على هذا الوصل '+money(x.due)+' | رصيد لصالحنا من المردود '+money(x.credit)));}
  async function lookup(){
-  const t=context(),id=$('supplierReceiptId').value.trim();selected=null;$('supplierPayForm').hidden=true;$('supplierBalance').replaceChildren();
+  const t=context(),id=$('supplierReceiptId').value.trim();selected=null;clearTerms();$('supplierPayForm').hidden=true;$('supplierBalance').replaceChildren();
   if(!allowed()||!key(id))throw Error('ادخل معرف سند استلام صحيحا.');
-  const [r,ret,paid]=await Promise.all(['procPostedReceipts','procReturnedBalances','supplierPaidBalances'].map(k=>getDocFromServer(ref(db,t.b,k,id))));
+  const [r,ret,paid,terms]=await Promise.all([...['procPostedReceipts','procReturnedBalances','supplierPaidBalances'].map(k=>getDocFromServer(ref(db,t.b,k,id))),getDocFromServer(ref(db,t.b,'supplierReceiptTerms',id)).catch(e=>{if(e.code==='permission-denied')return null;throw e;})]);
   if(!r.exists())throw Error('سند الاستلام غير موجود في الفرع.');
   const d=r.data(),x=amounts(d,ret.data(),paid.data());if(!valid(t))return;
   selected={id, ...x, supplierId:d.supplierId};showBalance(d,x);$('supplierPayForm').hidden=!writer()||!x.due;
+  $('supplierTermStatus').textContent=terms===null?'بيانات الاستحقاق غير متاحة.':terms.exists()?'الاستحقاق التعاقدي: '+terms.data().dueAt.toDate().toISOString().slice(0,10)+' | المرجع: '+terms.data().evidence:'لا يوجد تاريخ استحقاق موثق لهذا السند.';
+  $('supplierTermsForm').hidden=terms===null||terms.exists()||!writer();
+ }
+ async function saveTerms(){
+  const t=context(),d=selected;if(!d||!writer())return;
+  const day=$('supplierDueAt').value,evidence=$('supplierTermEvidence').value.trim(),due=new Date(day+'T00:00:00Z');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(due.getTime())||due.toISOString().slice(0,10)!==day||day<'2000-01-01'||day>'2099-12-31'||!evidence||evidence.length>300)throw Error('راجع موعد الاستحقاق الفعلي ومرجع الاتفاق.');
+  if(!confirm('توثيق تاريخ استحقاق '+day+' للسند '+d.id+'؟ لا يمكن تغييره او تسجيله مرة اخرى.'))return;
+  const term=ref(db,t.b,'supplierReceiptTerms',d.id);
+  await runTransaction(db,async tx=>{
+   const [r,old]=await Promise.all([tx.get(ref(db,t.b,'procPostedReceipts',d.id)),tx.get(term)]);
+   if(!r.exists()||r.data().supplierId!==d.supplierId)throw Error('سند الاستلام غير مطابق.');
+   if(old.exists())throw Error('هذا السند لديه اتفاق موثق مسبقا.');
+   if(!valid(t)||selected?.id!==d.id)throw Error('تغير السند او الفرع.');
+   tx.set(term,{supplierId:d.supplierId,dueAt:Timestamp.fromDate(due),evidence,actor:t.uid,at:serverTimestamp()});
+  });
+  if(valid(t)&&selected?.id===d.id){notify('تم توثيق تاريخ الاستحقاق دون تغيير الرصيد.');await lookup();}
+
  }
  async function requestPayment(){
   const t=context(),d=selected;if(!writer()||!d)return;
@@ -84,6 +103,7 @@ export function bindSupplier({db,identity,can,run,notify}){
   if(!list.length)$('supplierPayments').append(el('p','لا توجد طلبات دفع لهذا الحساب.'));
   if(snap.size===50)$('supplierPayments').prepend(el('p','يعرض حتى 50 طلبا مطابقا.'));
  }
+ $('supplierTermsForm').onsubmit=e=>{e.preventDefault();run(saveTerms);};
  $('supplierLookup').onsubmit=e=>{e.preventDefault();run(lookup);};
  $('supplierPayForm').onsubmit=e=>{e.preventDefault();run(requestPayment);};
  $('supplierPayRefresh').onclick=()=>run(load);

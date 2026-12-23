@@ -63,6 +63,78 @@ service cloud.firestore {
     function rlCanWrite(b) { return rlCanRead(b) && cap('repair.write'); }
     function rlLead() { return owner() || branchManager(); }
     function tiImei(v) { return v is string && v.matches('^[0-9]{15}$'); }
+    // Exact technician attribution paths; no payroll or inventory mutations.
+    match /erp/catchmobile/branches {
+      function techAccess(b,lead) {
+        let m = me();
+        let s = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)).data;
+        return signed() && sparkRealBranch(b) && s.active == true && m.active == true
+          && (m.role == 'owner' || (b in m.branchIds && m.permissions.hasAll(['branch.read','repair.read'])
+            && (!lead || (m.role == 'branch_manager' && 'repair.write' in m.permissions))));
+      }
+      function techPerson(b,u) {
+        let m = get(/databases/$(database)/documents/members/$(u)).data;
+        return m.active == true && m.role == 'technician' && b in m.branchIds
+          && m.permissions.hasAll(['branch.read','repair.read','repair.write']);
+      }
+      function techHead(b,i) {
+        return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/repairTechnicianAssignments/$(i);
+      }
+      function techEvent(b,i,e) {
+        return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/repairTechnicianAssignments/$(i)/events/$(e);
+      }
+      function techLife(b,i) {
+        return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/repairLifecycles/$(i);
+      }
+      function techAssign(b,i,d,prev,v) {
+        let p = techEvent(b,i,d.eventId);
+        let l = techLife(b,i);
+        return techAccess(b,true) && refId(i) && refId(d.technicianUid) && refId(d.eventId)
+          && exists(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/repairIntakes/$(i))
+          && (!exists(l) || get(l).data.state in ['diagnosing','awaiting_quote','repairing'])
+          && (!existsAfter(l) || getAfter(l).data.state in ['diagnosing','awaiting_quote','repairing'])
+          && techPerson(b,d.technicianUid) && d.technicianUid != prev && v <= 10000
+          && d.keys().hasOnly(['technicianUid','version','eventId','actor','at','reason'])
+          && d.version == v && d.actor == request.auth.uid && d.at == request.time && note(d.reason)
+          && !exists(p) && getAfter(p).data == {'previousUid':prev,'technicianUid':d.technicianUid,
+            'version':v,'actor':d.actor,'at':d.at,'reason':d.reason};
+      }
+      function techAssignmentEvent(b,i,e,d) {
+        let h = getAfter(techHead(b,i)).data;
+        return techAccess(b,true) && h.eventId == e && h.version == d.version
+          && h.actor == request.auth.uid && h.at == request.time && h.technicianUid == d.technicianUid
+          && h.reason == d.reason && d.at == request.time && d.actor == request.auth.uid;
+      }
+      function techProof(b,i,d) {
+        let h = get(techHead(b,i)).data;
+        let l = get(techLife(b,i)).data;
+        let q = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/repairLifecycles/$(i)/events/$(d.qualityEventId)).data;
+        let f = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/repairLifecycles/$(i)/events/$(l.lastEventId)).data;
+        return techAccess(b,true) && refId(d.qualityEventId) && l.state == 'delivered'
+          && q.from == 'repairing' && q.to == 'quality' && q.actor == h.technicianUid
+          && q.version + 2 == l.version && q.at > h.at
+          && f.from == 'ready' && f.to == 'delivered' && f.version == l.version && f.at == l.updatedAt
+          && d == {'technicianUid':h.technicianUid,'assignmentVersion':h.version,
+            'qualityEventId':d.qualityEventId,'qualityAt':q.at,'deliveryEventId':l.lastEventId,
+            'deliveredAt':f.at,'verifiedBy':request.auth.uid,'at':request.time};
+      }
+      match /{branchId}/repairTechnicianAssignments/{intakeId} {
+        allow get, list: if techAccess(branchId,false);
+        allow create: if techAssign(branchId,intakeId,request.resource.data,'',1);
+        allow update: if techAssign(branchId,intakeId,request.resource.data,resource.data.technicianUid,resource.data.version+1);
+        allow delete: if false;
+        match /events/{eventId} {
+          allow get, list: if techAccess(branchId,false);
+          allow create: if techAssignmentEvent(branchId,intakeId,eventId,request.resource.data);
+          allow update, delete: if false;
+        }
+      }
+      match /{branchId}/repairTechnicianEvidence/{intakeId} {
+        allow get, list: if techAccess(branchId,true) || (techAccess(branchId,false) && resource.data.technicianUid == request.auth.uid);
+        allow create: if techProof(branchId,intakeId,request.resource.data);
+        allow update, delete: if false;
+      }
+    }
     // Physical counts: exact nonserialized snapshot, independent review and atomic posting.
     match /erp/catchmobile/branches {
       function pcAccess(b,write,review) {
@@ -467,7 +539,8 @@ service cloud.firestore {
     // Local rule group: crmContacts
     match /erp/catchmobile/branches {
       function crmContact(d) {
-        return d.keys().hasOnly(['displayName','mobile','archived','createdBy','createdAt','updatedBy','updatedAt'])
+        return d.keys().hasOnly(['displayName','mobile','archived','createdBy','createdAt','updatedBy','updatedAt','wholesale'])
+          && d.get('wholesale',false) is bool
           && d.displayName is string && d.displayName.size() > 0 && d.displayName.size() <= 120
           && d.mobile is string && d.mobile.size() >= 7 && d.mobile.size() <= 24
           && d.mobile.matches('^[0-9+() -]+$') && d.archived is bool
@@ -477,10 +550,12 @@ service cloud.firestore {
         allow get, list: if flowInBranch(branchId) && cap('customer.read');
         allow create: if flowInBranch(branchId) && cap('customer.write') && refId(id)
           && crmContact(request.resource.data) && request.resource.data.createdBy == request.auth.uid
-          && request.resource.data.createdAt == request.time && request.resource.data.archived == false;
+          && request.resource.data.createdAt == request.time && request.resource.data.archived == false
+          && (!request.resource.data.get('wholesale',false) || owner());
         allow update: if flowInBranch(branchId) && cap('customer.write')
           && crmContact(request.resource.data) && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['displayName','mobile','archived','updatedBy','updatedAt'])
+            .hasOnly(['displayName','mobile','archived','updatedBy','updatedAt','wholesale'])
+          && (request.resource.data.get('wholesale',false) == resource.data.get('wholesale',false) || owner())
           && (request.resource.data.archived == resource.data.archived || owner());
         allow delete: if false;
       }
@@ -524,6 +599,36 @@ service cloud.firestore {
         && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time;
       allow update, delete: if false;
     }
+    // Approved POS price quote: exact receipt identity, independent reviewer, real customer classification.
+    match /erp/catchmobile/branches {
+      function quoteMember(b) {
+        return signed() && sparkRealBranch(b) && activeBranch(b) && sparkSaleMember(b,me());
+      }
+      function quoteReviewer(b) {
+        return signed() && sparkRealBranch(b) && flowInBranch(b) && flowReviewer('sale_discount');
+      }
+      function quoteCustomer(b,d) {
+        let customer = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/crmContacts/$(d.customerId)).data;
+        return customer.archived == false && customer.get('wholesale',false) == true;
+      }
+      match /{b}/posPriceQuotes/{id} {
+        allow get, list: if quoteReviewer(b) || (quoteMember(b) && resource.data.actor == request.auth.uid);
+        allow create: if quoteMember(b) && refId(id) && opened(request.resource.data)
+          && request.resource.data.keys().hasOnly(['kind','sku','qty','unitPrice','retailPrice','taxBps','customerId','actor','at','status','reason','decidedBy','decidedAt','decisionReason'])
+          && request.resource.data.kind in ['discount','wholesale']
+          && refId(request.resource.data.sku) && request.resource.data.qty is int
+          && request.resource.data.qty >= 1 && request.resource.data.qty <= 999
+          && sparkMoney(request.resource.data.unitPrice) && request.resource.data.unitPrice > 0
+          && sparkMoney(request.resource.data.retailPrice) && request.resource.data.unitPrice < request.resource.data.retailPrice
+          && request.resource.data.taxBps is int && request.resource.data.taxBps >= 0 && request.resource.data.taxBps <= 10000
+          && (request.resource.data.kind == 'discount' ? request.resource.data.customerId == null :
+            refId(request.resource.data.customerId) && quoteCustomer(b,request.resource.data))
+          && !exists(sparkSale(b,id));
+        allow update: if quoteReviewer(b) && resource.data.actor != request.auth.uid
+          && decided(resource.data,request.resource.data,['approved','rejected']);
+        allow delete: if false;
+      }
+    }
     // Local rule group: counters
     match /erp/catchmobile/branches {
       function sparkCounterShape(n,p) {
@@ -563,14 +668,27 @@ service cloud.firestore {
           && sparkMoney(d.paid.cash) && sparkMoney(d.paid.card) && sparkMoney(d.paid.cliq)
           && d.total == d.paid.cash + d.paid.card + d.paid.cliq;
       }
-      function sparkPrices(b,d,mode) {
+      function sparkApprovedPrice(b,id,d,price) {
+        let q = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/posPriceQuotes/$(id)).data;
+        return d.get('format','') == 'spark-v1' && d.serial == null && q.status == 'approved'
+          && q.actor == request.auth.uid && q.decidedBy != q.actor
+          && q.sku == d.sku && q.qty == d.qty && q.unitPrice == d.unitPrice
+          && q.retailPrice == price.sellFils && q.taxBps == price.taxBps && q.unitPrice < q.retailPrice
+          && (q.kind == 'discount' ? q.customerId == null : q.kind == 'wholesale'
+            && sparkWholesaleCustomer(b,q.customerId));
+      }
+      function sparkWholesaleCustomer(b,id) {
+        let c = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/crmContacts/$(id)).data;
+        return c.archived == false && c.get('wholesale',false) == true;
+      }
+      function sparkPrices(b,d,mode,id) {
         let price = (mode == 'independent')
           ? get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/priceLists/$(d.sku)).data
           : get(/databases/$(database)/documents/erp/catchmobile/centralPrices/$(d.sku)).data;
         let cost = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/costVersions/$(d.costVersion)).data;
         let gross = d.qty * d.unitPrice;
         return price.get('active',true) == true && price.get('productId',d.sku) == d.sku
-          && price.sellFils is int && d.unitPrice == price.sellFils
+          && price.sellFils is int && (d.unitPrice == price.sellFils || (id != null && sparkApprovedPrice(b,id,d,price)))
           && cost.productId == d.sku && cost.get('serial',null) == d.serial
           && sparkMoney(cost.costFils) && d.unitPrice >= cost.costFils
           && price.taxBps is int && price.taxBps >= 0 && price.taxBps <= 10000
@@ -596,7 +714,7 @@ service cloud.firestore {
         let settings = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/settings/pos).data;
         return branch.active == true && settings.enabled == true && sparkSaleMember(b,me())
           && (branch.pricing in ['independent','central'])
-          && sparkPrices(b,d,branch.pricing) && sparkSalePair(b,id,d);
+          && sparkPrices(b,d,branch.pricing,id) && sparkSalePair(b,id,d);
       }
       function sparkBundleLine(x) {
         return x is map && x.keys().hasOnly(['sku','qty','serial','costVersion','unitPrice','tax','total'])
@@ -609,7 +727,7 @@ service cloud.firestore {
         let product = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/catalog/$(sku)).data;
         return line.sku == sku && next.qty == prev.qty - line.qty && prev.costVersion == line.costVersion
           && product.get('active',true) == true && product.trackSerial == false
-          && sparkPrices(b,line,sale.pricing);
+          && sparkPrices(b,line,sale.pricing,null);
       }
       function sparkBundleAfter(b,id,sku) {
         let s = getAfter(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/inventory/$(sku)).data;
@@ -1452,6 +1570,20 @@ service cloud.firestore {
           && request.resource.data.totalFils == request.resource.data.qty * request.resource.data.costFils
           && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time
           && prPostMatches(branchId,id,request.resource.data);
+        allow update, delete: if false;
+      }
+      match /{branchId}/supplierReceiptTerms/{id} {
+        allow get, list: if supPayRead(branchId);
+        allow create: if supPayWrite(branchId) && refId(id)
+          && request.resource.data.keys().hasOnly(['supplierId','dueAt','evidence','actor','at'])
+          && request.resource.data.supplierId == get(procReceipt(branchId,id)).data.supplierId
+          && request.resource.data.dueAt is timestamp
+          && request.resource.data.dueAt >= timestamp.date(2000,1,1)
+          && request.resource.data.dueAt < timestamp.date(2100,1,1)
+          && request.resource.data.dueAt == timestamp.date(request.resource.data.dueAt.year(),request.resource.data.dueAt.month(),request.resource.data.dueAt.day())
+          && request.resource.data.evidence is string && request.resource.data.evidence.size() > 0
+          && request.resource.data.evidence.size() <= 300
+          && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time;
         allow update, delete: if false;
       }
       match /{branchId}/supplierPaymentIntents/{id} {

@@ -11,7 +11,20 @@ const receipt={id:'r',supplierId:'s',sku:'A',qty:10,costFils:1000,totalFils:1000
 const ret={...receipt,id:'ret',receiptId:'r',qty:4,totalFils:4000};
 const payment={id:'ap',receiptId:'r',supplierId:'s',amount:8000,method:'cash',actor:'a',approvedBy:'b',at};
 const ap=payableAsOf([receipt],[ret],[payment],asOf);assert.equal(ap.totals.owing,0);assert.equal(ap.totals.credit,2000);
-assert.equal(payableAsOf([receipt],[],[],asOf).totals.days90,10000);
+assert.equal(payableAsOf([receipt],[],[],asOf).totals.unknownDue,10000);
+const term={id:'r',supplierId:'s',dueAt:new Date('2026-02-15T00:00:00Z'),evidence:'Invoice terms',actor:'a',at:new Date('2026-02-01T07:00:00Z')};
+const dated=payableAsOf([receipt],[],[],asOf,[term]);assert.equal(dated.totals.days30,10000);assert.equal(dated.totals.unknownDue,0);
+assert.equal(dated.rows[0].dueDate,'2026-02-15');
+assert.equal(payableAsOf([receipt],[],[],asOf,[{...term,dueAt:new Date('2026-04-01T00:00:00Z')}]).totals.current,10000);
+assert.equal(payableAsOf([receipt],[ret],[payment],asOf,[term]).totals.credit,2000);
+const separated=payableAsOf([receipt,{...receipt,id:'r2'}],[ret],[payment],asOf,[term]);
+assert.equal(separated.totals.credit,2000);assert.equal(separated.totals.owing,10000);assert.equal(separated.totals.unknownDue,10000);
+assert.equal(payableAsOf([receipt],[],[],'2026-01-31',[]).totals.unknownDue,10000);
+
+assert.throws(()=>payableAsOf([receipt],[],[],asOf,[{...term,supplierId:'different'}]));
+assert.throws(()=>payableAsOf([receipt],[],[],asOf,[{...term,at:new Date('2026-04-01')}]));
+assert.throws(()=>payableAsOf([receipt],[],[],asOf,[{...term,dueAt:new Date('2026-01-01T08:00:00Z')}]));
+assert.throws(()=>payableAsOf([receipt],[],[],asOf,[term,term]));
 assert.throws(()=>payableAsOf([receipt],[{...ret,qty:11,totalFils:11000}],[],asOf));
 assert.throws(()=>payableAsOf([receipt],[],[{...payment,approvedBy:'a'}],asOf));
 const s={summary:{net:10000,gross:6000,cogs:4000,returnedCost:0,expenses:1000,collected:0,supplierPaid:0,refundPaid:0,transferred:0},issues:[],totals:{cash:{debit:10000,credit:1000}}};

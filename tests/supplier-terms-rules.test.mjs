@@ -1,0 +1,13 @@
+import {before,after,test} from 'node:test';
+import {readFileSync} from 'node:fs';
+import {initializeTestEnvironment,assertSucceeds,assertFails} from '@firebase/rules-unit-testing';
+import {doc,setDoc,getDoc,updateDoc,deleteDoc,serverTimestamp,Timestamp,writeBatch} from 'firebase/firestore';
+let env;const root='erp/catchmobile/branches';
+const grants=['branch.read','finance.read','finance.write','purchase.read','cost.read'];
+const member=(role,branches,permissions=grants,active=true)=>({role,active,branchIds:branches,permissions});
+const term=(db,id,b='main')=>doc(db,root,b,'supplierReceiptTerms',id);
+before(async()=>{env=await initializeTestEnvironment({projectId:'demo-catchterms',firestore:{rules:readFileSync(process.env.CATCH_RULES_FILE||new URL('../firestore.publish.rules',import.meta.url),'utf8')}});await env.withSecurityRulesDisabled(async c=>{const d=c.firestore(),batch=writeBatch(d);for(const [id,x] of Object.entries({owner:{role:'owner',active:true},accountant:member('accountant',['main']),reader:member('auditor',['main'],grants.filter(x=>x!=='finance.write')),cashier:member('cashier',['main'],['branch.read','finance.write']),other:member('accountant',['other']),inactive:member('accountant',['main'],grants,false)}))batch.set(doc(d,'members',id),x);for(const b of ['main','other','off'])batch.set(doc(d,root,b),{active:b!=='off',pricing:'independent'});for(const id of ['r','r2','r3','r4','r5','r6','r7'])batch.set(doc(d,root,'main','procPostedReceipts',id),{supplierId:'s',totalFils:1000,at:Timestamp.fromMillis(1000)});await batch.commit();});});
+after(async()=>env?.cleanup());
+const db=u=>env.authenticatedContext(u).firestore();
+const data=(actor='accountant',extra={})=>({supplierId:'s',dueAt:Timestamp.fromDate(new Date('2027-01-15T00:00:00Z')),evidence:'Synthetic supplier contract',actor,at:serverTimestamp(),...extra});
+test('actual supplier receipt, scoped finance writer, exact date, immutable terms',async()=>{const a=db('accountant'),r=db('reader'),o=db('other'),c=db('cashier'),inactive=db('inactive');await assertFails(setDoc(term(a,'missing'),data()));await assertFails(setDoc(term(a,'r2'),data('accountant',{supplierId:'x'})));await assertFails(setDoc(term(a,'r3'),data('accountant',{dueAt:Timestamp.fromDate(new Date('2027-01-15T01:00:00Z'))})));await assertFails(setDoc(term(r,'r4'),data('reader')));await assertFails(setDoc(term(c,'r5'),data('cashier')));await assertFails(setDoc(term(o,'r6'),data('other')));await assertFails(setDoc(term(inactive,'r7'),data('inactive')));await assertSucceeds(setDoc(term(a,'r'),data()));await assertSucceeds(getDoc(term(r,'r')));await assertFails(getDoc(term(o,'r')));await assertFails(updateDoc(term(a,'r'),{evidence:'changed'}));await assertFails(deleteDoc(term(a,'r')));});
