@@ -1,3 +1,4 @@
+import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import {getFirestore,doc,getDocFromServer,serverTimestamp,Timestamp,runTransaction} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
@@ -53,6 +54,6 @@ onAuthStateChanged(auth,async u=>{
  if(!u){say('سجل الدخول بحساب مصرح.');return;}
  try{const record=await read(doc(db,'members',u.uid));if(g!==generation)return;m=record;
   if(m?.active!==true||!cap('branch.read')||(!saleAccess()&&!claimAccess()))throw Error('الحساب غير مصرح للكفالات.');
-  $('find').hidden=false;say('ادخل رمز الفرع ومعرف الفاتورة.');
+  if(SINGLE_BRANCH_MODE){const b=await verifyStoreBranch(db,doc,getDocFromServer,m);if(g!==generation)return;bindStoreField($('branch'),b);}$('find').hidden=false;say(SINGLE_BRANCH_MODE?'ادخل معرف الفاتورة.':'ادخل رمز الفرع ومعرف الفاتورة.');
  }catch(e){if(g===generation)fail(e);}
 });

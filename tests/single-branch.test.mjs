@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs';
+const owner={role:'owner',active:true};
+const staff={role:'cashier',active:true,branchIds:['main'],permissions:['branch.read','sales.write']};
+const read=async x=>({exists:()=>true,data:()=>({active:true})});
+const ref=(...p)=>p;
+test('only the current actual store is listed, never pilot or other branches',()=>{assert.equal(SINGLE_BRANCH_MODE,true);assert.deepEqual(visibleStoreRows([{id:'pos-test-main'},{id:'other'},{id:'main'}]),[{id:'main'}]);assert.deepEqual(visibleStoreRows([{id:'other'}]),[])});
+test('verified owner and scoped staff use the same original main Firestore path',async()=>{for(const m of [owner,staff]){const id=await verifyStoreBranch('db',ref,async path=>{assert.deepEqual(path,['db','erp','catchmobile','branches','main']);return read()},m);assert.equal(id,STORE_BRANCH_ID)}});
+test('disabled, foreign, unscoped and missing main cannot select another store',async()=>{for(const m of [{...owner,active:false},{...staff,branchIds:['other']},{...staff,permissions:[]}])await assert.rejects(verifyStoreBranch('db',ref,read,m));await assert.rejects(verifyStoreBranch('db',ref,async()=>({exists:()=>false}),owner));await assert.rejects(verifyStoreBranch('db',ref,async()=>({exists:()=>true,data:()=>({active:false})}),owner))});
+test('hidden field retains main value and remains enabled for form submission',()=>{const label={hidden:false};const field={value:'other',disabled:false,hidden:false,closest:()=>label};bindStoreField(field);assert.equal(field.value,'main');assert.equal(field.disabled,false);assert.equal(field.hidden,true);assert.equal(label.hidden,true);assert.equal(storeRoleLabel('branch_manager','مدير الفرع'),'مدير المحل')});

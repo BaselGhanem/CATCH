@@ -1,3 +1,4 @@
+import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import {getFirestore,doc,collection,getDocFromServer,getDocsFromServer,getCountFromServer,query,where,limit,addDoc,runTransaction,serverTimestamp,onSnapshot} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
@@ -8,10 +9,10 @@ const provider=new GoogleAuthProvider();provider.setCustomParameters({prompt:'se
 const base=['erp','catchmobile'],C=(...args)=>collection(db,...base,...args),D=(...args)=>doc(db,...base,...args);
 const $=id=>document.getElementById(id),fmt=x=>typeof x==='number'?x.toLocaleString('ar-JO',{maximumFractionDigits:3}):'—';
 const panelIds={stock:'branch-current',transfer:'transfer-panel',approval:'approval-panel',overview:'overview-panel'};
-const tabs=[...document.querySelectorAll('[role="tab"][data-tab]')];
+const allTabs=[...document.querySelectorAll('[role="tab"][data-tab]')];const tabs=allTabs.filter(b=>!SINGLE_BRANCH_MODE||!['transfer','overview'].includes(b.dataset.tab));if(SINGLE_BRANCH_MODE){for(const b of allTabs.filter(b=>!tabs.includes(b))){b.hidden=true;$(panelIds[b.dataset.tab]).hidden=true;}}
 let activeTab='stock';
 function chooseTab(key,focus=false){
- if(!panelIds[key])return;activeTab=key;
+ if(!panelIds[key]||SINGLE_BRANCH_MODE&&['transfer','overview'].includes(key))return;activeTab=key;
  for(const b of tabs){
   const on=b.dataset.tab===key;b.setAttribute('aria-selected',String(on));b.tabIndex=on?0:-1;
   $(panelIds[b.dataset.tab]).hidden=!on;if(on&&focus)b.focus();
@@ -60,7 +61,7 @@ async function load(){
  const mine=(kind,cap)=>can(profile,cap,b)?read(C('branches',b,kind)):Promise.resolve(null);
  const match=branches.find(x=>x.id===b);
  const listed=can(profile,'inventory.read',b)?read(match?.pricing==='independent'?C('branches',b,'priceLists'):C('centralPrices')):Promise.resolve([]);
- const [inv,catalog,rep,cash,prices,incoming,outgoing]=await Promise.all([mine('inventory','inventory.read'),mine('catalog','inventory.read'),mine('repairs','repair.read'),mine('cashBalances','finance.read'),listed,...['to','from'].map(k=>can(profile,'transfer.request',b)||can(profile,'transfer.approve',b)?read(query(C('transfers'),where(k,'==',b),limit(75))):[])]);
+ const [inv,catalog,rep,cash,prices,incoming,outgoing]=await Promise.all([mine('inventory','inventory.read'),mine('catalog','inventory.read'),mine('repairs','repair.read'),mine('cashBalances','finance.read'),listed,...['to','from'].map(k=>!SINGLE_BRANCH_MODE&&(can(profile,'transfer.request',b)||can(profile,'transfer.approve',b))?read(query(C('transfers'),where(k,'==',b),limit(75))):[])]);
  if(seq!==ticket)return;
  inventory=inv||[];repairs=rep||[];
  const productsById=new Map((catalog||[]).map(p=>[p.productId||p.id,p]));
@@ -72,7 +73,7 @@ async function load(){
  if(rep)detail+='<h3>الصيانة</h3>'+(rep.length?table(['المرجع','الحالة'],rep.map(r=>[E(r.id),E(r.status)])):empty('لا توجد طلبات صيانة لهذا الفرع.'));
  $('detail').innerHTML=detail||empty('لا توجد بيانات متاحة ضمن صلاحية الحساب.');
  options($('destinations'),branches.filter(x=>x.id!==b&&x.active),x=>x.name||x.id);f.to.value='';const kinds=[...(inv?[{id:'stock',name:'مخزون'}]:[]),...(rep?[{id:'repair',name:'صيانة'}]:[])];options(f.kind,kinds,x=>x.name);chooseItem();
- form.hidden=!can(profile,'transfer.request',b)||!kinds.length;
+ form.hidden=SINGLE_BRANCH_MODE||!can(profile,'transfer.request',b)||!kinds.length;
  const rows=[...incoming,...outgoing].sort((a,z)=>(z.at?.seconds||0)-(a.at?.seconds||0));
  const reviewer=r=>owner()||(profile.role==='branch_manager'&&can(profile,'transfer.approve',r.from)&&can(profile,'transfer.approve',r.to));
  const approve=r=>r.status==='pending'&&r.actor!==user.uid&&reviewer(r);
@@ -82,7 +83,7 @@ async function load(){
 }
 async function safeLoad(){try{await load();notice('');}catch(e){$('detail').textContent='تعذر تحميل بيانات الفرع.';notice(e.message);}}
 $('compare').onclick=async()=>{
- const epoch=authEpoch,profile=member,out=$('compare-results'),button=$('compare');if(!owner())return;
+ const epoch=authEpoch,profile=member,out=$('compare-results'),button=$('compare');if(SINGLE_BRANCH_MODE||!owner())return;
  button.disabled=true;out.textContent='جاري احتساب سجلات الفروع من Firebase...';
  try{
   const rows=[];
@@ -95,9 +96,9 @@ $('compare').onclick=async()=>{
  }catch(e){if(epoch===authEpoch&&member===profile)out.textContent='تعذر جلب المقارنة.';}
  finally{button.disabled=false;}
 };
-f.kind.onchange=chooseItem;branch.onchange=safeLoad;$('refresh').onclick=safeLoad;
-form.onsubmit=async e=>{e.preventDefault();const submit=form.querySelector('button');submit.disabled=true;try{const d=requestFields({from:branch.value,to:f.to.value,kind:f.kind.value,itemId:f.itemId.value,quantity:Number(f.quantity.value),reason:f.reason.value},user.uid,serverTimestamp());await addDoc(C('transfers'),d);await safeLoad();notice('تم تسجيل الطلب.');}catch(error){notice(error.message)}finally{submit.disabled=false;}};
-$('requests').onclick=async e=>{const btn=e.target.closest('[data-decision]');if(!btn)return;const reason=prompt('سبب القرار');if(!reason?.trim()||reason.trim().length>300)return;btn.disabled=true;try{await runTransaction(db,async tx=>{const ref=D('transfers',btn.dataset.id),snap=await tx.get(ref);if(snap.data()?.status!=='pending')throw Error('الطلب لم يعد معلقا.');tx.update(ref,{status:btn.dataset.decision,decidedBy:user.uid,decidedAt:serverTimestamp(),decisionReason:reason.trim()});});await safeLoad();notice('تم تحديث الطلب.');}catch(err){notice(err.message);btn.disabled=false;}};
+f.kind.onchange=chooseItem;branch.onchange=safeLoad;$('refresh').onclick=safeLoad;$('refresh-store').onclick=safeLoad;$('refresh-store').hidden=!SINGLE_BRANCH_MODE;
+form.onsubmit=async e=>{e.preventDefault();if(SINGLE_BRANCH_MODE)return;const submit=form.querySelector('button');submit.disabled=true;try{const d=requestFields({from:branch.value,to:f.to.value,kind:f.kind.value,itemId:f.itemId.value,quantity:Number(f.quantity.value),reason:f.reason.value},user.uid,serverTimestamp());await addDoc(C('transfers'),d);await safeLoad();notice('تم تسجيل الطلب.');}catch(error){notice(error.message)}finally{submit.disabled=false;}};
+$('requests').onclick=async e=>{if(SINGLE_BRANCH_MODE)return;const btn=e.target.closest('[data-decision]');if(!btn)return;const reason=prompt('سبب القرار');if(!reason?.trim()||reason.trim().length>300)return;btn.disabled=true;try{await runTransaction(db,async tx=>{const ref=D('transfers',btn.dataset.id),snap=await tx.get(ref);if(snap.data()?.status!=='pending')throw Error('الطلب لم يعد معلقا.');tx.update(ref,{status:btn.dataset.decision,decidedBy:user.uid,decidedAt:serverTimestamp(),decisionReason:reason.trim()});});await safeLoad();notice('تم تحديث الطلب.');}catch(err){notice(err.message);btn.disabled=false;}};
 $('login').onclick=()=>signInWithPopup(auth,provider).catch(e=>notice(e.message));$('logout').onclick=()=>signOut(auth);
 function resetBranch(){
  ++seq;member=null;branches=[];inventory=[];repairs=[];$('admin-link').hidden=true;$('work').hidden=true;$('compare-panel').hidden=true;$('compare-results').replaceChildren();
@@ -114,21 +115,21 @@ onAuthStateChanged(auth,u=>{
   if(snap.data()?.active!==true){notice('الحساب غير مفعل.');return;}
   try{
    const profile=snap.data();
-   const allowed=profile.role==='owner'?await read(C('branches')):can(profile,'branch.read')?(await Promise.all([...new Set(Array.isArray(profile.branchIds)?profile.branchIds:[])].filter(id=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,40}$/.test(id)&&!id.startsWith('pos-test-')).map(async id=>{const s=await getDocFromServer(D('branches',id));return s.exists()?{...s.data(),id}:null;}))).filter(Boolean):[];
+   const allowed=SINGLE_BRANCH_MODE?[await getDocFromServer(D('branches',STORE_BRANCH_ID)).then(d=>({...d.data(),id:d.id}))]:profile.role==='owner'?await read(C('branches')):can(profile,'branch.read')?(await Promise.all([...new Set(Array.isArray(profile.branchIds)?profile.branchIds:[])].filter(id=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,40}$/.test(id)&&!id.startsWith('pos-test-')).map(async id=>{const s=await getDocFromServer(D('branches',id));return s.exists()?{...s.data(),id}:null;}))).filter(Boolean):[];
    if(turn!==authEpoch||generation!==seq)return;
    member=profile;
-   branches=[...new Map(allowed.filter(b=>typeof b.id==='string'&&!b.id.startsWith('pos-test-')).map(b=>[b.id,b])).values()];
-   $('admin-link').hidden=profile.role!=='owner';$('compare-panel').hidden=profile.role!=='owner'||!branches.some(b=>b.active);
+   branches=visibleStoreRows([...new Map(allowed.filter(b=>typeof b.id==='string'&&!b.id.startsWith('pos-test-')).map(b=>[b.id,b])).values()]);
+   $('admin-link').hidden=SINGLE_BRANCH_MODE||profile.role!=='owner';$('compare-panel').hidden=SINGLE_BRANCH_MODE||profile.role!=='owner'||!branches.some(b=>b.active);
    const active=branches.filter(b=>b.active&&can(profile,'branch.read',b.id));
    $('overview').innerHTML=branches.length?'<h2>الفروع المتاحة</h2>'+table(['الفرع','الرمز','التسعير','الحالة'],branches.map(b=>[E(b.name||b.id),E(b.id),b.pricing==='independent'?'مستقل':'موحد',b.active?'فعال':'معطل'])):'';
-   $('overview').hidden=!branches.length;
-   $('branch-picker').hidden=!active.length;
+   $('overview').hidden=SINGLE_BRANCH_MODE||!branches.length;
+   $('branch-picker').hidden=SINGLE_BRANCH_MODE||!active.length;
    $('branch-console').hidden=!active.length;
    $('empty-state').hidden=!!active.length;
    options(branch,active,b=>(b.name&&b.name!==b.id)?b.name+' ('+b.id+')':b.id);
-   if(active.some(b=>b.id===previous))branch.value=previous;
+   if(SINGLE_BRANCH_MODE)branch.value=STORE_BRANCH_ID;else if(active.some(b=>b.id===previous))branch.value=previous;
    $('work').hidden=false;notice('');
-   if(active.length){chooseTab(previousTab);await safeLoad();}
+   if(active.length){chooseTab(SINGLE_BRANCH_MODE&&['transfer','overview'].includes(previousTab)?'stock':previousTab);await safeLoad();}
   }catch(e){if(turn===authEpoch&&generation===seq){resetBranch();notice(e.message);}}
  },e=>{if(turn===authEpoch){resetBranch();notice('تعذر التحقق من الصلاحيات: '+e.message);}});
 });

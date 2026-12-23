@@ -2,7 +2,7 @@
 (() => {
  const modules=[
   {key:'branch-sales',label:'نقطة البيع',path:'pos/branch.html',grants:['inventory.read'],any:['sales.read','sales.write']},
-  {key:'branch-stock',label:'المخزون والتحويلات',path:'branches.html',grants:['inventory.read']},
+  {key:'branch-stock',label:'المخزون والتشغيل',path:'branches.html',grants:['inventory.read']},
   {key:'branch-stockcount',label:'الجرد الفعلي',path:'inventory/count.html',grants:['inventory.read']},
   {key:'branch-opening',label:'ادخال رصيد افتتاحي',path:'pos/opening.html',owner:true},
   {key:'branch-returns',label:'المرتجعات',path:'pos/returns.html',grants:['sales.read']},
@@ -18,7 +18,7 @@
   {key:'branch-finance',label:'المحاسبة والتقارير المالية',path:'finance/index.html',any:['finance.read','finance.write']},
   {key:'branch-insights',label:'التحليلات ومؤشرات الاداء',path:'analytics/index.html',any:['sales.read','inventory.read','repair.read']},
   {key:'branch-portal-admin',label:'ادارة بوابة العملاء',path:'portal/admin.html',owner:true},
-  {key:'branch-admin',label:'ادارة المستخدمين والفروع',path:'foundation.html',owner:true},
+  {key:'branch-admin',label:'ادارة المستخدمين',path:'foundation.html',owner:true},
   {key:'branch-backup',label:'النسخ الاحتياطي',path:'foundation/backup.html',owner:true}
  ];
  const paths=new Set(modules.map(x=>x.path));

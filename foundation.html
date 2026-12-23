@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="ar" dir="rtl">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CatchMobile ERP - ادارة النظام</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="foundation/foundation.css"><link rel="stylesheet" href="workspace.css?v=studio1"><script src="workspace-entry.js?v=1" data-route="branch-admin"></script></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CatchMobile ERP - ادارة النظام</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="foundation/foundation.css"><link rel="stylesheet" href="workspace.css?v=studio1"><script src="workspace-entry.js?v=1" data-route="branch-admin"></script><style>[hidden]{display:none!important}</style></head>
 <body>
 <header class="foundation-head"><a class="foundation-brand" href="index.html"><span class="mark">C</span><strong>CatchMobile ERP</strong></a><div class="actions"><span id="identity" class="muted"></span><button id="login" class="primary">الدخول باستخدام Google</button><button id="logout" class="secondary" hidden>تسجيل الخروج</button></div></header>
 <main class="foundation-wrap">
-<div class="page-head"><div><h1>ادارة النظام</h1><p>المرحلة الاولى - الصلاحيات والفروع وتجهيز ترحيل البيانات</p></div><div class="actions"><a href="branches.html" class="secondary">لوحة الفروع والطلبات</a><a href="index.html" class="secondary">العودة للنظام التجريبي</a></div></div>
+<div class="page-head"><div><h1>ادارة النظام</h1><p>المستخدمون والصلاحيات وسجل الرقابة</p></div><div class="actions"><a href="branches.html" class="secondary">المخزون والطلبات</a><a href="index.html" class="secondary">مساحة العمل</a></div></div>
 <div id="message" class="notice" role="status">جاري التحقق من تسجيل الدخول...</div>
 <section id="workspace" hidden>
 <div class="grid" id="overview"></div>
@@ -13,5 +13,5 @@
 </section>
 </main>
 <dialog id="edit-dialog"><form id="edit-form"><div class="dialog-head"><h2 id="edit-title"></h2><button type="button" id="edit-close" class="icon-btn" aria-label="اغلاق">×</button></div><div id="edit-body"></div><div class="dialog-footer"><button type="button" id="edit-cancel" class="secondary">الغاء</button><button id="edit-save" class="primary">اعتماد</button></div></form></dialog>
-<script type="module" src="foundation/admin.mjs"></script>
+<script type="module" src="foundation/admin.mjs?v=single1"></script>
 </body></html>

@@ -1,3 +1,4 @@
+import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import {getFirestore,doc,getDocFromServer,runTransaction,writeBatch,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
@@ -22,7 +23,7 @@ onAuthStateChanged(auth,async u=>{
  if(!u){say('سجل الدخول بحساب Google مصرح.');return;}
  try{const m=(await getDocFromServer(doc(db,'members',u.uid))).data();if(epoch!==t)return;
   if(!m?.active||!['owner','branch_manager'].includes(m.role))throw Error('هالشاشة للمالك او مدير الفرع المصرح.');
-  profile=m;$('workspace').hidden=false;say('حدد الفرع، ثم سجل تقييم الجهاز او افتح طلب سابق.');
+  if(SINGLE_BRANCH_MODE){const b=await verifyStoreBranch(db,doc,getDocFromServer,m);if(epoch!==t)return;bindStoreField($('branch'),b);}profile=m;$('workspace').hidden=false;say(SINGLE_BRANCH_MODE?'سجل تقييم الجهاز او افتح طلب سابق.':'حدد الفرع، ثم سجل تقييم الجهاز او افتح طلب سابق.');
  }catch(e){if(epoch===t)say(e.message);}
 });
 $('request').onsubmit=e=>{e.preventDefault();work(async(uid,current)=>{

@@ -1,3 +1,4 @@
+import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import {getFirestore,doc,collection,query,where,orderBy,documentId,startAfter,limit,getDocFromServer,getDocsFromServer,setDoc,updateDoc,addDoc,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
@@ -51,7 +52,7 @@ $('search').oninput=view;$('archived-filter').onchange=view;
 $('next').onclick=async()=>{if(busy)return;busy=true;$('next').disabled=true;try{await page();}catch(x){status(msg(x));}finally{busy=false;$('next').disabled=false;}};
 $('branch-form').onsubmit=async x=>{
  x.preventDefault();if(busy||!validBranch($('branch').value))return;busy=true;const g=++ticket;branch=$('branch').value;customer=null;++detailsTicket;$('workspace').hidden=true;
- try{await page(true);if(g!==ticket)return;$('new').hidden=!can('customer.write');$('workspace').hidden=false;select(null);status('تم فتح دليل عملاء الفرع.');}
+ try{await page(true);if(g!==ticket)return;$('new').hidden=!can('customer.write');$('workspace').hidden=false;select(null);status('تم فتح دليل العملاء.');}
  catch(x){if(g===ticket)status(msg(x));}finally{busy=false;}
 };
 $('contact').onsubmit=async x=>{
@@ -88,11 +89,11 @@ onAuthStateChanged(auth,async u=>{
   const m=(await getDocFromServer(doc(db,'members',u.uid))).data();if(g!==ticket)return;
   if(m?.active!==true)throw Error('الحساب غير مفعل.');member=m;
   if(!can('branch.read')||!can('customer.read'))throw Error('لا يوجد تصريح لعرض العملاء.');
-  const branches=m.role==='owner'?(await getDocsFromServer(query(collection(db,...path),limit(100)))).docs:
+  const branches=SINGLE_BRANCH_MODE?[await getDocFromServer(branchDoc(STORE_BRANCH_ID))]:m.role==='owner'?(await getDocsFromServer(query(collection(db,...path),limit(100)))).docs:
     await Promise.all((Array.isArray(m.branchIds)?m.branchIds:[]).filter(validBranch).map(id=>getDocFromServer(branchDoc(id))));
   if(g!==ticket)return;
-  const allowed=branches.filter(v=>v.id&&validBranch(v.id)&&v.data()?.active===true);
+  const allowed=visibleStoreRows(branches.filter(v=>v.id&&validBranch(v.id)&&v.data()?.active===true));
   $('branch').replaceChildren(...allowed.map(x=>new Option(x.data().name||x.id,x.id)));
-  if(!allowed.length){status('ما في فرع فعلي فعال لهذا الحساب.');return;}$('branch-form').hidden=false;status('اختر الفرع لعرض العملاء.');
+  if(!allowed.length){status('ما في فرع فعلي فعال لهذا الحساب.');return;}if(SINGLE_BRANCH_MODE){bindStoreField($('branch'));$('branch-form').requestSubmit();}else{$('branch-form').hidden=false;status('اختر الفرع لعرض العملاء.');}
  }catch(x){if(g===ticket)status(msg(x));}
 });

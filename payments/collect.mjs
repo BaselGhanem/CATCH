@@ -1,3 +1,4 @@
+import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import {getFirestore,doc,getDocFromServer,runTransaction,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
@@ -70,4 +71,4 @@ $('payment').onsubmit=e=>{e.preventDefault();work(async version=>{
  await lookup(b,id,version);
 });};
 $('login').onclick=()=>signInWithPopup(auth,google).catch(e=>say(e.message));$('logout').onclick=()=>{if(!busy)signOut(auth);};
-onAuthStateChanged(auth,u=>{++rev;user=u;active=null;$('login').hidden=!!u;$('logout').hidden=!u;$('workspace').hidden=!u;$('payment').hidden=true;$('schedule').replaceChildren();$('detail').textContent='';say(u?'ادخل مرجع خطة مرحّلة وحقيقية.':'سجل دخول Google بحساب مصرح.');});
+onAuthStateChanged(auth,async u=>{const stamp=++rev;user=u;active=null;$('login').hidden=!!u;$('logout').hidden=!u;$('workspace').hidden=true;$('payment').hidden=true;$('schedule').replaceChildren();$('detail').textContent='';if(!u){say('سجل دخول Google بحساب مصرح.');return;}try{if(SINGLE_BRANCH_MODE){const m=(await getDocFromServer(doc(db,'members',u.uid))).data();const b=await verifyStoreBranch(db,doc,getDocFromServer,m);if(stamp!==rev)return;bindStoreField($('branch'),b);}if(stamp!==rev)return;$('workspace').hidden=false;say('ادخل مرجع خطة مرحّلة وحقيقية.');}catch(e){if(stamp===rev)say(e.message);}});

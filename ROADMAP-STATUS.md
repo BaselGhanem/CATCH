@@ -24,3 +24,7 @@ The readable root `firestore.rules` is the source of truth. Publish only the gen
 8. Before any production cutover, export protected backup, reconcile balances, capture deployment commit, and obtain owner signoff. Never delete trial movements without a separately confirmed scope and verified IDs.
 
 Roll back code via an approved revert commit if required; do not roll back or overwrite data. Security rules must remain compatible with posted documents.
+
+
+## Single-store operating mode (23 Dec 2026)
+The current store is the existing `main` branch. Single-store mode binds that branch after server authorization, skips branch selection in all operational modules, hides transfer/comparison/branch creation screens, and associates newly approved employees with `main`. No existing branch, member assignment, historical record, Firebase rule or pricing configuration is changed. Existing branch-aware code remains available for future expansion through the central flag and configuration.

@@ -1,3 +1,4 @@
+import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import {getFirestore,doc,getDocFromServer,runTransaction,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
@@ -23,7 +24,7 @@ onAuthStateChanged(auth,async u=>{
  if(!u){msg('سجل الدخول بحساب Google مصرح.');return;}
  try{const m=(await getDocFromServer(doc(db,'members',u.uid))).data();if(t!==epoch)return;
   if(!m?.active||m.role!=='owner')throw Error('تسجيل الاستبدال المركب للمالك. الموافقة على التقييم تكون من مراجع ثاني.');
-  profile=m;$('workspace').hidden=false;msg('افتح طلب تقييم جهاز مستعمل معتمد وغير منفذ.');
+  if(SINGLE_BRANCH_MODE){const b=await verifyStoreBranch(db,doc,getDocFromServer,m);if(t!==epoch)return;bindStoreField($('branch'),b);}profile=m;$('workspace').hidden=false;msg('افتح طلب تقييم جهاز مستعمل معتمد وغير منفذ.');
  }catch(e){if(t===epoch)msg(e.message);}
 });
 async function load(b,id,uid,current){

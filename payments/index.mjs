@@ -1,3 +1,4 @@
+import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import {getFirestore,doc,collection,getDocFromServer,getDocsFromServer,getCountFromServer,query,where,limit,addDoc,runTransaction,serverTimestamp,onSnapshot} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
@@ -69,10 +70,10 @@ onAuthStateChanged(auth,async u=>{
   const p=(await getDocFromServer(doc(db,'members',u.uid))).data();
   if(stamp!==session)return;if(p?.active!==true)throw Error('الحساب غير مفعل.');
   member=p;if(!has('branch.read'))throw Error('الحساب ما عنده صلاحية قراءة الفرع.');
-  const rows=owner()?(await getDocsFromServer(query(C('branches'),limit(100)))).docs:await Promise.all((p.branchIds??[]).map(b=>getDocFromServer(D('branches',b))));
+  const rows=SINGLE_BRANCH_MODE?[await getDocFromServer(D('branches',STORE_BRANCH_ID))]:owner()?(await getDocsFromServer(query(C('branches'),limit(100)))).docs:await Promise.all((p.branchIds??[]).map(b=>getDocFromServer(D('branches',b))));
   if(stamp!==session)return;
-  $('branch').replaceChildren(...rows.filter(r=>r.data()?.active===true&&!r.id.startsWith('pos-test-')).map(r=>new Option(r.data().name||r.id,r.id)));
+  $('branch').replaceChildren(...visibleStoreRows(rows.filter(r=>r.data()?.active===true&&!r.id.startsWith('pos-test-'))).map(r=>new Option(r.data().name||r.id,r.id)));
   if(!branch()){say('ما في فرع فعلي فعال لهذا الحساب.');return;}
-  $('view').hidden=false;say('طلبات الاقساط والذمم، بدون ترحيل.');await load();
+  if(SINGLE_BRANCH_MODE)bindStoreField($('branch'));$('view').hidden=false;say('طلبات الاقساط والذمم، بدون ترحيل.');await load();
  }catch(e){if(stamp===session)say(e.message);}
 });

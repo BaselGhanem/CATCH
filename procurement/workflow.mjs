@@ -1,3 +1,4 @@
+import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import {getFirestore,doc,collection,query,where,limit,getDocFromServer,getDocsFromServer,serverTimestamp,runTransaction} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
@@ -100,9 +101,9 @@ async function render(c){
  out.replaceChildren(...(list.length?list.map(x=>requestRow(c,x)):[el('p','لا توجد طلبات معروضة.')]));
  if(checks.some(x=>x.status==='rejected'))out.append(el('p','لم يتم تحميل بعض انواع الطلبات. قد تكون خارج صلاحيتك.'));
 }
-$('login').onclick=()=>work(()=>signInWithPopup(auth,new GoogleAuthProvider()));
+$('login').onclick=()=>signInWithPopup(auth,new GoogleAuthProvider()).catch(e=>hint(e.message));
 $('logout').onclick=()=>work(()=>signOut(auth));
-onAuthStateChanged(auth,u=>{current=null;$('workspace').hidden=true;$('scope').hidden=!u;$('login').hidden=!!u;$('logout').hidden=!u;hint(u?'افتح فرعا مصرحا لك.':'سجل الدخول.');});
+onAuthStateChanged(auth,async u=>{current=null;$('workspace').hidden=true;$('scope').hidden=true;$('login').hidden=!!u;$('logout').hidden=!u;if(!u){hint('سجل الدخول.');return;}if(!SINGLE_BRANCH_MODE){$('scope').hidden=false;hint('افتح فرعا مصرحا لك.');return;}try{const m=(await getDocFromServer(doc(db,'members',u.uid))).data();const b=await verifyStoreBranch(db,doc,getDocFromServer,m);if(auth.currentUser?.uid!==u.uid)return;bindStoreField($('branch'),b);$('scope').requestSubmit();}catch(e){if(auth.currentUser?.uid===u.uid)hint(e.message);}});
 $('scope').onsubmit=e=>{e.preventDefault();work(async()=>{
  const uid=auth.currentUser?.uid,branch=$('branch').value.trim();if(!uid||!/^[A-Za-z0-9_-]{1,40}$/.test(branch))throw Error('رمز الفرع غير صالح.');
  const [m,b]=await Promise.all([getDocFromServer(doc(db,'members',uid)),getDocFromServer(doc(db,...root(branch)))]);
@@ -110,7 +111,7 @@ $('scope').onsubmit=e=>{e.preventDefault();work(async()=>{
  if(c.member.active!==true||b.data()?.active!==true||!can(c,'branch.read')||(!owner(c)&&!c.member.branchIds?.includes(branch)))throw Error('الفرع غير متاح لهذا الحساب.');
  if(auth.currentUser?.uid!==uid)return;
  current=c;$('current').textContent=b.data()?.name||branch;$('workspace').hidden=false;
- await render(c);hint('تم فتح الفرع.');
+ await render(c);hint(SINGLE_BRANCH_MODE?'تم فتح المشتريات.':'تم فتح الفرع.');
 });};
 $('refresh').onclick=()=>work(async()=>{if(current)await render(current);});
 $('draft').onsubmit=e=>{e.preventDefault();work(async()=>{

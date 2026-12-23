@@ -1,3 +1,4 @@
+import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {postSparkBranchSale} from './branch-spark-store.mjs';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
@@ -317,13 +318,13 @@ onAuthStateChanged(auth,async u=>{
  try{
   const m=(await getDocFromServer(doc(db,'members',u.uid))).data();if(g!==generation)return;profile=m;
   if(profile?.active!==true)throw Error('الحساب غير مفعل.');
-  const rows=profile.role==='owner'?await readAll(col('branches')):await Promise.all((Array.isArray(profile.branchIds)?profile.branchIds:[]).filter(goodBranch).map(async id=>{
+  const rows=SINGLE_BRANCH_MODE?[await getDocFromServer(ref('branches',STORE_BRANCH_ID)).then(r=>({...r.data(),id:r.id}))]:profile.role==='owner'?await readAll(col('branches')):await Promise.all((Array.isArray(profile.branchIds)?profile.branchIds:[]).filter(goodBranch).map(async id=>{
    const r=await getDocFromServer(ref('branches',id));return {...r.data(),id};
   }));
   if(g!==generation)return;
-  const allowed=rows.filter(r=>r.active&&goodBranch(r.id));
+  const allowed=visibleStoreRows(rows.filter(r=>r.active&&goodBranch(r.id)));
   $('branch').replaceChildren(...allowed.map(r=>new Option(r.name||r.id,r.id)));
   if(!allowed.length){status('ما في فرع فعلي فعال لهذا الحساب. الفرع التجريبي منفصل.');return;}
-  $('branch-form').hidden=false;status('اختر الفرع.');
+  if(SINGLE_BRANCH_MODE){bindStoreField($('branch'));await loadBranch(STORE_BRANCH_ID);}else{$('branch-form').hidden=false;status('اختر الفرع.');}
  }catch(x){if(g===generation)status(x.message);}
 });

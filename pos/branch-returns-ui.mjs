@@ -1,3 +1,4 @@
+import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import {getFirestore,doc,getDocFromServer,runTransaction,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
@@ -31,7 +32,7 @@ onAuthStateChanged(auth,async u=>{
  if(!u){status('سجل الدخول بحساب Google مصرح.');return;}
  try{const m=(await getDocFromServer(doc(db,'members',u.uid))).data();if(epoch!==token)return;
   if(m?.active!==true)throw Error('الحساب غير مفعل.');
-  profile=m;$('workspace').hidden=false;status('ادخل رمز الفرع ومعرف الفاتورة او معرف الطلب.');
+  if(SINGLE_BRANCH_MODE){if(params.has('branch')&&params.get('branch')!==STORE_BRANCH_ID)throw Error('هذه الفاتورة ليست ضمن المحل الحالي.');const b=await verifyStoreBranch(db,doc,getDocFromServer,m);if(epoch!==token)return;bindStoreField($('branch'),b);}profile=m;$('workspace').hidden=false;status(SINGLE_BRANCH_MODE?'ادخل معرف الفاتورة او معرف الطلب.':'ادخل رمز الفرع ومعرف الفاتورة او معرف الطلب.');
  }catch(e){if(epoch===token)status(e.message);}
 });
 $('find').onsubmit=e=>{e.preventDefault();work(async current=>{

@@ -1,3 +1,4 @@
+import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import {getFirestore,doc,collection,getDocFromServer,getDocsFromServer,onSnapshot,query,where,orderBy,limit,runTransaction,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
@@ -160,14 +161,14 @@ onAuthStateChanged(auth,u=>{
   if(snap.metadata.fromCache){tell('بانتظار تحقق الصلاحيات من الخادم.');return;}
   const profile=snap.data();if(!can(profile,'inventory.read')||!can(profile,'branch.read')){tell('لا توجد صلاحية عرض الجرد.');return;}
   try{
-   const rows=profile.role==='owner'?await read(query(collection(db,...root,'branches'),limit(301))):await Promise.all([...new Set(profile.branchIds||[])].filter(real).map(async b=>{const d=await getDocFromServer(B(b));return {id:b,data:d.data()}}));
+   const rows=SINGLE_BRANCH_MODE?[await getDocFromServer(B(STORE_BRANCH_ID)).then(d=>({id:d.id,data:d.data()}))]:profile.role==='owner'?await read(query(collection(db,...root,'branches'),limit(301))):await Promise.all([...new Set(profile.branchIds||[])].filter(real).map(async b=>{const d=await getDocFromServer(B(b));return {id:b,data:d.data()}}));
    if(turn!==epoch||gen!==generation)return;
    if(rows.length>300)throw Error('عدد الفروع يتجاوز حد القراءة.');
-   member=profile;const branches=rows.filter(r=>real(r.id)&&r.data?.active===true&&can(profile,'branch.read',r.id)&&can(profile,'inventory.read',r.id));
+   member=profile;const branches=visibleStoreRows(rows.filter(r=>real(r.id)&&r.data?.active===true&&can(profile,'branch.read',r.id)&&can(profile,'inventory.read',r.id)));
    $('branch').replaceChildren(...branches.map(r=>new Option((r.data.name||r.id)+' | '+r.id,r.id)));
    if(branches.some(r=>r.id===previous))$('branch').value=previous;
    if(!branches.length){tell('لا توجد فروع فعالة ضمن صلاحيات الحساب.');return;}
-   $('work').hidden=false;await load();
+   if(SINGLE_BRANCH_MODE)bindStoreField($('branch'));$('work').hidden=false;await load();
   }catch(e){if(turn===epoch&&gen===generation){lock();tell(permission(e),true);}}
  },e=>{if(turn===epoch){lock();tell(permission(e),true);}});
 });

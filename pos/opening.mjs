@@ -1,3 +1,4 @@
+import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import {getFirestore,doc,getDocFromServer,runTransaction,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
@@ -17,7 +18,7 @@ onAuthStateChanged(auth,async u=>{
  if(!u){status('سجل الدخول بحساب المالك.');return;}
  try{const m=(await getDocFromServer(doc(db,'members',u.uid))).data();if(token!==ticket)return;
   if(m?.role!=='owner'||m.active!==true)throw Error('التحكم بالرصيد الافتتاحي للمالك فقط.');
-  who=u.uid;$('workspace').hidden=false;status('الاضافة ما بتستبدل اي صنف موجود.');
+  if(SINGLE_BRANCH_MODE){const b=await verifyStoreBranch(db,doc,getDocFromServer,m);if(token!==ticket)return;bindStoreField($('branch'),b);}who=u.uid;$('workspace').hidden=false;status('الاضافة ما بتستبدل اي صنف موجود.');
  }catch(e){if(token===ticket)status(e.message);}
 });
 $('opening').onsubmit=e=>{e.preventDefault();work(async(uid,current)=>{
