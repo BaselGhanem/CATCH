@@ -12,6 +12,7 @@ Reference: CatchMobile_ERP_Implementation_Roadmap.pdf, v1.0. All work is in the 
 
 ## Consolidated rules revision
 Publish the full root `firestore.rules` to the existing `catch-262b5` project. It preserves the previous permissions and adds exact expense, owner portal, cash-session, supplier-payment, single/mixed-tender refund, internal transfer, payroll, independent tender reconciliation, versioned planning budgets and targets workflows; it does not activate a new branch or write existing records. Newly owner-verified portal membership stops working if the linked CRM contact is archived. Do not rebind a customer UID to a different contact. Previous trusted membership without verifiedAt is preserved.
+The consolidated rules use literal-path module scopes (27 shared helpers, 253 localized). All 280 helper definitions and 312 absolute-path allow expressions match the previous version. See RULES-MAINTENANCE.md; local emulator acceptance is not proof of Firebase Console publication.
 
 ## Acceptance checklist (on the live site; owner performs, no separate experiment pages)
 1. Sign in as owner, then authorized cashier, with unrelated user denied. Confirm scoped branch visibility. Use existing inventory and compare source balance before and after.

@@ -1,0 +1,15 @@
+# Firestore rules maintenance — scope optimization
+
+Firebase Console returned an unknown error when publishing the consolidated rules at commit `30db33c`. The source was 159,176 bytes (below the official 256 KB source limit), but 280 helper functions were inherited by all 107 original top-level match blocks. Google's official [rules-language guidance](https://firebase.google.com/docs/rules/rules-language#expression_complexity_and_compiler_limits) identifies compiler stack/size problems as a potential cause of this exact generic error and recommends localizing collection-specific functions.
+
+The consolidated `firestore.rules` was reorganized into path-equivalent nested modules: 27 genuinely shared helpers remain global; 253 are scoped to the groups that call them. No function body or allow expression changed, no path changed, and none of the permissions was broadened. The structural verifier checks every expression at its full absolute path; duplicate overlapping matches retain their original OR semantics. The actual compiled size is not exposed by the local emulator, so cloud publication remains to be confirmed by the owner.
+
+**For future changes:** do not append every new helper at the database root. Keep new functions inside the relevant module scope, use a literal-path wrapper for related collections, and promote only shared cross-module helpers. Check name and dependency visibility. Do not place broad allow rules on wrappers. Preserve current exact-path validation and the deny-by-default catch-all.
+
+To verify the reorganization:
+```bash
+git show 30db33c36dfa2aac90c134f298a51d62ca56f576:firestore.rules > /tmp/before-catch.rules
+python3 tests/verify-rule-scope.py /tmp/before-catch.rules firestore.rules
+```
+
+Use the existing sequential Firestore emulator suites before release. Publish the FULL consolidated file through Firebase Console, not the old version or a partial section. No migration or data write is required.
