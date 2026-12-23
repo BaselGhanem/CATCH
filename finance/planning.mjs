@@ -1,7 +1,7 @@
 import {doc,collection,query,where,limit,getDocsFromServer,runTransaction,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
-import {localDay} from './model.mjs';
-import {fils} from './cash-model.mjs';
-import {metrics,metricLabels,change,targetResult,actualMetrics,monthlyRange,priorWindow,repActuals} from './planning-model.mjs';
+import {localDay} from './model.mjs?v=basket3';
+import {fils} from './cash-model.mjs?v=basket3';
+import {metrics,metricLabels,change,targetResult,actualMetrics,monthlyRange,priorWindow,repActuals} from './planning-model.mjs?v=basket3';
 import {exportXlsx} from '../exports/xlsx.mjs';
 const $=id=>document.getElementById(id),el=(tag,value)=>{const e=document.createElement(tag);e.textContent=value;return e;};
 const today=()=>localDay(new Date()),amount=n=>n==null?'غير متاح':(n/1000).toLocaleString('en-JO',{minimumFractionDigits:3,maximumFractionDigits:3})+' JOD',pct=n=>n==null?'—':n.toFixed(1)+'%';

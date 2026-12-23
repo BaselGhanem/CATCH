@@ -2,7 +2,7 @@ import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verif
 import {repairReceivablesAsOf} from './repair-finance-model.mjs?v=20261223-3';
 import {bindRepairFinance} from './repair-finance.mjs?v=20261223-3';
 import {bindPlanning} from './planning.mjs';
-import {registeredTax} from './tax-evidence.mjs';
+import {registeredTax} from './tax-evidence.mjs?v=basket3';
 import {bindReconciliation} from './reconciliation.mjs?v=20261223-4';
 import {bindPayroll} from './payroll.mjs';
 import {receivableAsOf,payableAsOf,periodStatement} from './statements.mjs?v=advanced1';
@@ -14,7 +14,7 @@ import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase
 import {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import {getFirestore,doc,collection,getDocFromServer,getDocsFromServer,query,where,limit,addDoc,runTransaction,serverTimestamp,Timestamp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import {requestExpense,postExpense,expenseCategories,expenseMethods} from './expenses.mjs';
-import {project,localDay,dayOf,accounts,csvCell} from './model.mjs?v=advanced1';
+import {project,localDay,dayOf,accounts,csvCell} from './model.mjs?v=basket3';
 const app=initializeApp({apiKey:'AIzaSyAkLxyX9UOCk7AwwMdGiZ8ITiR_rKrFfmA',authDomain:'catch-262b5.firebaseapp.com',projectId:'catch-262b5',appId:'1:596446097181:web:d54fac69ddafa0d9273bf4'}),auth=getAuth(app),db=getFirestore(app);
 const $=id=>document.getElementById(id),root=['erp','catchmobile'],D=(...p)=>doc(db,...root,...p),C=(...p)=>collection(db,...root,...p),B=(b,...p)=>D('branches',b,...p),BC=(b,...p)=>C('branches',b,...p);
 const money=n=>n==null?'غير متاح':new Intl.NumberFormat('en-JO',{minimumFractionDigits:3,maximumFractionDigits:3}).format(n/1000)+' JOD';
@@ -80,7 +80,7 @@ async function readPeriod(t,from,to){
  for(const [id,d] of await mapConcurrent(missing,async id=>(await getDocFromServer(B(b,'salesReceipts',id))).data()))originals.set(id,d);
  const costAllowed=has('cost.read'),readProc=costAllowed&&has('purchase.read'),readRepair=costAllowed&&has('repair.read');
  const [purchases,purchaseReturns,parts,opened,supplierPayments]=await Promise.all([readProc?loadRows(b,'procPostedReceipts',from,to):[],readProc?loadRows(b,'procPostedReturns',from,to):[],readRepair?loadRows(b,'repairPartIssues',from,to):[],owner()?loadRows(b,'openingRecords',from,to):[],readProc?loadRows(b,'supplierPaymentReceipts',from,to).catch(e=>{if(e.code==='permission-denied')return null;throw e;}):null]);
- const refs=costAllowed?[...new Set([...sales.flatMap(s=>s.format==='spark-v2'?[s.a?.costVersion,s.b?.costVersion]:[s.costVersion]),...returns.map(r=>r.costVersion),...parts.map(p=>p.costVersion)].filter(x=>typeof x==='string'&&x))]:[];
+ const refs=costAllowed?[...new Set([...sales.flatMap(s=>s.format==='spark-v3'?[s.a?.costVersion,s.b?.costVersion,s.c?.costVersion]:s.format==='spark-v2'?[s.a?.costVersion,s.b?.costVersion]:[s.costVersion]),...returns.map(r=>r.costVersion),...parts.map(p=>p.costVersion)].filter(x=>typeof x==='string'&&x))]:[];
  const costs=await mapConcurrent(refs,async id=>(await getDocFromServer(B(b,'costVersions',id))).data());
  if(!valid(t))throw Error('تغير الفرع او الحساب اثناء القراءة');
  const coverage=['الفترة حسب توقيت عمان. عدد السجلات: فواتير '+sales.length+'، مردودات '+returns.length+'.','يشمل دفعات الفواتير وتحويلات التحصيل الموثقة المتاحة، لا يشمل تسوية البنك او المصروفات غير المثبتة.','المردود غير الصالح لا يرجع تكلفة للمخزون.','القيود لا ترحل تلقائيا؛ المستندات غير المغطاة لا تعتبر صفرا.'];
@@ -117,14 +117,14 @@ async function through(b,name,date){
  if(snap.size>1000)throw Error('مصدر '+name+' يتجاوز الحد الآمن للقراءة؛ لا يعرض رصيد ناقص.');
  return snap.docs.map(d=>({...d.data(),id:d.id})).filter(d=>dayOf(d.at)<=date);
 }
-const arKeys=['principal','paid','outstanding','current','days30','days60','days90','over90'],apKeys=['received','returned','paid','owing','credit','current','days30','days60','days90','over90','unknownDue'];
-const arLabels=['اصل الذمة','مدفوع','متبقي','غير مستحق','1-30 يوم','31-60 يوم','61-90 يوم','+90 يوم'],apLabels=['استلام','مردود','مدفوع','متبقي','رصيد لصالحنا','غير متاخر','1-30 يوم','31-60 يوم','61-90 يوم','+90 يوم','استحقاق غير محدد'];
+const arKeys=['principal','paid','outstanding','current','days30','days60','days90','over90','cancelled'],apKeys=['received','returned','paid','owing','credit','current','days30','days60','days90','over90','unknownDue'];
+const arLabels=['اصل الذمة','مدفوع','متبقي','غير مستحق','1-30 يوم','31-60 يوم','61-90 يوم','+90 يوم','ملغى بالارجاع'],apLabels=['استلام','مردود','مدفوع','متبقي','رصيد لصالحنا','غير متاخر','1-30 يوم','31-60 يوم','61-90 يوم','+90 يوم','استحقاق غير محدد'];
 async function loadAging(){
  const t=store(),date=$('to').value;if(!t.b||!date||date>today)throw Error('حدد تاريخا حتى اليوم.');
  if(!has('finance.read'))throw Error('صلاحية المالية مطلوبة.');
  agingReport=null;$('agingExport').disabled=true;
  for(const k of ['agedRows','agedDetails','repairAgedRows','payableRows','payableDetails'])$(k).replaceChildren();
- const ar=has('customer.read')?Promise.all(['installmentSchedules','installmentPayments'].map(k=>through(t.b,k,date))).then(([p,x])=>receivableAsOf(p,x,date)):Promise.reject(Error('صلاحية العملاء مطلوبة'));
+ const ar=has('customer.read')?Promise.all(['installmentSchedules','installmentPayments','approvedReturns'].map(k=>through(t.b,k,date))).then(([p,x,r])=>receivableAsOf(p,x,date,r)):Promise.reject(Error('صلاحية العملاء مطلوبة'));
  const ap=has('purchase.read')&&has('cost.read')?Promise.all(['procPostedReceipts','procPostedReturns','supplierPaymentReceipts','supplierReceiptTerms'].map(k=>through(t.b,k,date))).then(([r,x,y,z])=>payableAsOf(r,x,y,date,z)):Promise.reject(Error('صلاحية المشتريات والتكلفة مطلوبة'));
  const repair=Promise.all(['repairCharges','repairPaymentReceipts'].map(k=>through(t.b,k,date))).then(([r,p])=>repairReceivablesAsOf(r,p,date,dayOf));
  say('جاري احتساب الارصدة حتى '+date);
@@ -140,7 +140,7 @@ async function loadAging(){
  $('agingExport').disabled=!(agingReport.ar||agingReport.ap||agingReport.repair);say('تم احتساب المصادر المتاحة حتى '+date+'.');
 }
 $('agingLoad').onclick=()=>work(loadAging);
-$('agingExport').onclick=()=>{if(!agingReport)return;const {ar,ap,repair,date,branch}=agingReport;const rows=[];if(!ar)rows.push(['عميل','Unavailable']);if(!ap)rows.push(['مورد','Unavailable']);if(!repair)rows.push(['صيانة','Unavailable']);if(ar)for(const r of ar.rows)rows.push(['عميل',r.customer,r.id,r.date,r.principal/1000,0,r.paid/1000,r.outstanding/1000,0,...arKeys.slice(3).map(k=>r[k]/1000)]);if(ap)for(const r of ap.rows)rows.push(['مورد',r.supplier,r.id,r.date,r.received/1000,r.returned/1000,r.paid/1000,r.owing/1000,r.credit/1000,...apKeys.slice(5).map(k=>r[k]/1000),r.dueDate??'Unavailable']);if(repair)for(const r of repair.rows)rows.push(['صيانة','مرجع الاستلام',r.id,r.date,r.amount/1000,0,r.paid/1000,r.remaining/1000,0]);exportXlsx('CATCH-aging-'+date,'As of '+date,['Branch','As of','Type','Account','Document','Date','Original','Returns','Paid','Outstanding','Supplier credit','Current','1-30','31-60','61-90','90+','Unknown due amount','Contractual due date'],rows.map(r=>[branch,date,...r]),{moneyColumns:[6,7,8,9,10,11,12,13,14,15,16]});};
+$('agingExport').onclick=()=>{if(!agingReport)return;const {ar,ap,repair,date,branch}=agingReport;const rows=[];if(!ar)rows.push(['عميل','Unavailable']);if(!ap)rows.push(['مورد','Unavailable']);if(!repair)rows.push(['صيانة','Unavailable']);if(ar)for(const r of ar.rows)rows.push(['عميل',r.customer,r.id,r.date,r.principal/1000,r.cancelled/1000,r.paid/1000,r.outstanding/1000,0,...arKeys.slice(3,-1).map(k=>r[k]/1000)]);if(ap)for(const r of ap.rows)rows.push(['مورد',r.supplier,r.id,r.date,r.received/1000,r.returned/1000,r.paid/1000,r.owing/1000,r.credit/1000,...apKeys.slice(5).map(k=>r[k]/1000),r.dueDate??'Unavailable']);if(repair)for(const r of repair.rows)rows.push(['صيانة','مرجع الاستلام',r.id,r.date,r.amount/1000,0,r.paid/1000,r.remaining/1000,0]);exportXlsx('CATCH-aging-'+date,'As of '+date,['Branch','As of','Type','Account','Document','Date','Original','Returns','Paid','Outstanding','Supplier credit','Current','1-30','31-60','61-90','90+','Unknown due amount','Contractual due date'],rows.map(r=>[branch,date,...r]),{moneyColumns:[6,7,8,9,10,11,12,13,14,15,16]});};
 $('statementExport').onclick=()=>{if(!statementReport)return;const x=statementReport;exportXlsx('CATCH-activity-'+$('to').value,'Documented activity',['Branch','From','To','Category','Metric','Amount JOD','Coverage'],[['Sales','Net sales ex tax',x.netSales===null?'Unavailable':x.netSales/1000,'Sales only'],['Sales','Net cost',x.cost===null?'Unavailable':x.cost/1000,'Sales only'],['Sales','Gross margin',x.margin===null?'Unavailable':x.margin/1000,'Sales only'],['Sales','Recorded expenses',x.expenses===null?'Unavailable':x.expenses/1000,'Posted expenses only'],['Payroll','Net wages paid',x.payrollPaid===null?'Unavailable':x.payrollPaid/1000,'Cash disbursement, not accrual'],['Sales','Contribution',x.contribution===null?'Unavailable':x.contribution/1000,'Not net profit'],...x.tender.flatMap(r=>[['Tender',r.account+' inflow',r.inflow/1000,x.cashCoverage?'Documented sources':'Partial sources'],['Tender',r.account+' outflow',r.outflow/1000,x.cashCoverage?'Documented sources':'Partial sources'],['Tender',r.account+' net',r.net/1000,'Not account balance']])].map(r=>[$('branch').value,$('from').value,$('to').value,...r]),{moneyColumns:[5]});};
 function supplierReport(purchases,returns,payments){
  const t=$('supplierRows'),d=$('supplierDetails');t.replaceChildren();d.replaceChildren();

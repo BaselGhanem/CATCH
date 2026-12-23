@@ -1,3 +1,4 @@
+import {bindCreditRefund} from './credit-refund.mjs?v=1';
 import {allocatedTerms,allocationDelta} from './installment-model.mjs?v=advanced1';
 import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
@@ -11,6 +12,7 @@ const fmt=new Intl.DateTimeFormat('ar-JO',{timeZone:'UTC',dateStyle:'medium'});
 let user=null,active=null,busy=false,rev=0;
 function setBusy(x){busy=x;for(const id of ['open','save','logout'])$(id).disabled=x;}
 async function work(fn){if(busy||!user)return;setBusy(true);const version=rev;try{await fn(version);}catch(e){if(version===rev)say(e.code==='permission-denied'?'الصلاحية غير متاحة او القواعد بحاجة للنشر.':e.message);}finally{setBusy(false);}}
+const creditRefund=bindCreditRefund({db,account:()=>user,branch:()=>$('branch').value.trim(),run:work,notify:say});
 const key=(b,id,uid)=>['catch.installment.pending',b,id,uid].join(':');
 const today=()=>{const f=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Amman',year:'numeric',month:'2-digit',day:'2-digit'});const x=Object.fromEntries(f.formatToParts(new Date()).map(p=>[p.type,p.value]));return x.year+'-'+x.month+'-'+x.day;};
 const labels={paid:'مسدد',overdue:'متاخر',today:'مستحق اليوم',upcoming:'قادم'};
@@ -22,8 +24,9 @@ function previewPayment(){
 }
 $('amount').oninput=previewPayment;
 async function lookup(b,id,version){
- const [s,x]=await Promise.all(['installmentSchedules','installmentBalances'].map(k=>getDocFromServer(path(b,k,id))));
+ const [s,x,r]=await Promise.all(['installmentSchedules','installmentBalances','approvedReturns'].map(k=>getDocFromServer(path(b,k,id))));
  if(version!==rev)return;
+ if(r.exists()&&r.data().saleId===id&&Object.hasOwn(r.data(),'approval')){active=null;$('payment').hidden=true;$('detail').textContent='الفاتورة معكوسة والذمة ملغاة؛ لا يمكن تحصيل دفعات جديدة.';return;}
  const p=s.data(),ledger=x.data(),paid=ledger?.paid??0;
  if(!p||p.receiptId!==id||!Number.isSafeInteger(p.principal)||!Number.isInteger(p.months)||p.months<1||p.months>36||p.principal<p.months||!Number.isSafeInteger(paid)||paid<0||paid>p.principal||!p.firstDue?.toDate)throw Error('ما في خطة سليمة لهذا المرجع.');
  const rows=allocatedTerms(p,paid,today());if(p.state!=='open')throw Error('الخطة غير مفتوحة.');
@@ -70,7 +73,8 @@ $('payment').onsubmit=e=>{e.preventDefault();work(async version=>{
    const x=old.data();if(x.planId!==id||x.actor!==uid||x.amount!==d.amount||x.method!==d.method)throw Error('معرف السند مسجل بتفاصيل ثانية.');
    return false;
   }
-  const [plan,ledger]=await Promise.all([tx.get(path(b,'installmentSchedules',id)),tx.get(tally)]);
+  const [plan,ledger,reversed]=await Promise.all([tx.get(path(b,'installmentSchedules',id)),tx.get(tally),tx.get(path(b,'approvedReturns',id))]);
+  if(reversed.exists())throw Error('عكست الفاتورة؛ لا يمكن تحصيل دفعات جديدة.');
   const p=plan.data(), paid=ledger.data()?.paid??0, after=paid+d.amount;
   if(!p||p.receiptId!==id||p.state!=='open'||!Number.isSafeInteger(after)||!Number.isSafeInteger(paid)||paid<0||d.amount<=0||after>p.principal)throw Error('الدفعة تجاوزت الرصيد الحالي او الخطة غير متاحة.');
   const at=serverTimestamp();
@@ -83,4 +87,4 @@ $('payment').onsubmit=e=>{e.preventDefault();work(async version=>{
  await lookup(b,id,version);
 });};
 $('login').onclick=()=>signInWithPopup(auth,google).catch(e=>say(e.message));$('logout').onclick=()=>{if(!busy)signOut(auth);};
-onAuthStateChanged(auth,async u=>{const stamp=++rev;user=u;active=null;$('login').hidden=!!u;$('logout').hidden=!u;$('workspace').hidden=true;$('payment').hidden=true;$('schedule').replaceChildren();$('detail').textContent='';$('last-payment').textContent='';$('last-allocation').replaceChildren();$('allocation-preview').replaceChildren();if(!u){say('سجل دخول Google بحساب مصرح.');return;}try{if(SINGLE_BRANCH_MODE){const m=(await getDocFromServer(doc(db,'members',u.uid))).data();const b=await verifyStoreBranch(db,doc,getDocFromServer,m);if(stamp!==rev)return;bindStoreField($('branch'),b);}if(stamp!==rev)return;$('workspace').hidden=false;say('ادخل مرجع خطة مرحّلة وحقيقية.');}catch(e){if(stamp===rev)say(e.message);}});
+onAuthStateChanged(auth,async u=>{const stamp=++rev;creditRefund.reset();user=u;active=null;$('login').hidden=!!u;$('logout').hidden=!u;$('workspace').hidden=true;$('payment').hidden=true;$('schedule').replaceChildren();$('detail').textContent='';$('last-payment').textContent='';$('last-allocation').replaceChildren();$('allocation-preview').replaceChildren();if(!u){say('سجل دخول Google بحساب مصرح.');return;}try{if(SINGLE_BRANCH_MODE){const m=(await getDocFromServer(doc(db,'members',u.uid))).data();const b=await verifyStoreBranch(db,doc,getDocFromServer,m);if(stamp!==rev)return;bindStoreField($('branch'),b);}if(stamp!==rev)return;$('workspace').hidden=false;say('ادخل مرجع خطة مرحّلة وحقيقية.');}catch(e){if(stamp===rev)say(e.message);}});

@@ -1,4 +1,4 @@
-import {registeredTax} from './tax-evidence.mjs';
+import {registeredTax} from './tax-evidence.mjs?v=basket3';
 const ok=x=>Number.isSafeInteger(x);
 export const metricLabels={sales:'صافي المبيعات قبل الضريبة',gross:'مجمل ربح البيع',expenses:'مصروفات تشغيلية مدفوعة',payroll:'صافي رواتب مدفوعة'};
 export const metrics=Object.keys(metricLabels);

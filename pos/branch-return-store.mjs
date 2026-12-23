@@ -4,6 +4,7 @@ const idOk=s=>typeof s==='string'&&/^[A-Za-z0-9_.-]{1,128}$/.test(s)&&!['.','..'
 const fail=s=>{throw Error(s);};
 export function returnLines(r){
  if(r?.format==='spark-v1')return [r];
+ if(r?.format==='spark-v3')return [r.a,r.b,r.c];
  if(r?.format==='spark-v2')return [r.a,r.b];
  return [];
 }

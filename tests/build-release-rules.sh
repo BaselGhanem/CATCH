@@ -5,6 +5,11 @@ tmpdir="$(mktemp -d)"
 trap 'rm -rf "$tmpdir"' EXIT
 python3 tests/merge-rule-scopes.py firestore.rules "$tmpdir/merged.rules"
 python3 tests/factor-rule-paths.py "$tmpdir/merged.rules" "$tmpdir/factored.rules"
-python3 tests/reduce-rule-payloads.py "$tmpdir/factored.rules" "$tmpdir/payload.rules"
-python3 tests/build-publish-rules.py "$tmpdir/payload.rules" firestore.publish.rules
-python3 tests/verify-publish-rules.py "$tmpdir/payload.rules" firestore.publish.rules
+python3 tests/factor-rule-allows.py "$tmpdir/factored.rules" "$tmpdir/allows.rules"
+python3 tests/factor-rule-auth.py "$tmpdir/allows.rules" "$tmpdir/auth.rules"
+python3 tests/reduce-rule-payloads.py "$tmpdir/auth.rules" "$tmpdir/payload.rules"
+python3 tests/factor-rule-doc-paths.py "$tmpdir/payload.rules" "$tmpdir/docs.rules"
+python3 tests/factor-rule-schemas.py "$tmpdir/docs.rules" "$tmpdir/schemas.rules"
+python3 tests/factor-rule-accessors.py "$tmpdir/schemas.rules" "$tmpdir/accessors.rules"
+python3 tests/build-publish-rules.py "$tmpdir/accessors.rules" firestore.publish.rules
+python3 tests/verify-publish-rules.py "$tmpdir/accessors.rules" firestore.publish.rules

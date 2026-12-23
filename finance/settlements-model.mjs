@@ -3,7 +3,7 @@ export const channels=['cash','card','cliq'];
 export const isMoney=n=>Number.isSafeInteger(n)&&n>0&&n<=1000000000;
 export const key=s=>typeof s==='string'&&/^[A-Za-z0-9_.-]{1,128}$/.test(s)&&!['.','..'].includes(s);
 export function refundTerms(r,s){
- if(r?.format!=='return-spark-v1'||!isMoney(r.total)||!['spark-v1','spark-v2'].includes(s?.format)||!isMoney(s.total)||r.total>s.total||r.saleNumber!==s.number)throw Error('المردود او الفاتورة غير صالحين للتسوية.');
+ if(r?.format!=='return-spark-v1'||!isMoney(r.total)||!['spark-v1','spark-v2','spark-v3'].includes(s?.format)||!isMoney(s.total)||r.total>s.total||r.saleNumber!==s.number)throw Error('المردود او الفاتورة غير صالحين للتسوية.');
  const paid=s.paid??{},used=channels.filter(k=>Number.isSafeInteger(paid[k])&&paid[k]===s.total);
  if(used.length!==1||channels.some(k=>k!==used[0]&&paid[k]!==0))throw Error('المردود المختلط يحتاج تخصيص دفعات مستقلا؛ لا يمكن صرفه تلقائيا.');
  return {amount:r.total,from:used[0],to:'customer'};
@@ -21,7 +21,7 @@ export function validAllocation(a,amount,remaining=null){
  return !!a&&Object.keys(a).length===3&&channels.every(k=>nonnegative(a[k])&&(!remaining||a[k]<=remaining[k]))&&channels.reduce((s,k)=>s+a[k],0)===amount;
 }
 export function mixedRefundTerms(r,s,balance=null){
- if(r?.format!=='return-spark-v1'||!key(r.saleId)||!isMoney(r.total)||!['spark-v1','spark-v2'].includes(s?.format)||!isMoney(s.total)||r.total>s.total||r.saleNumber!==s.number||!validAllocation(s.paid,s.total)||channels.filter(k=>s.paid[k]>0).length<2)throw Error('الفاتورة ليست نقدية متعددة وسائل الدفع.');
+ if(r?.format!=='return-spark-v1'||!key(r.saleId)||!isMoney(r.total)||!['spark-v1','spark-v2','spark-v3'].includes(s?.format)||!isMoney(s.total)||r.total>s.total||r.saleNumber!==s.number||!validAllocation(s.paid,s.total)||channels.filter(k=>s.paid[k]>0).length<2)throw Error('الفاتورة ليست نقدية متعددة وسائل الدفع.');
  const settled=balance?.paid??emptyAllocation();
  if(!channels.every(k=>nonnegative(settled[k])&&settled[k]<=s.paid[k]))throw Error('رصيد وسائل الصرف غير صالح.');
  const remaining=Object.fromEntries(channels.map(k=>[k,s.paid[k]-settled[k]])),total=channels.reduce((n,k)=>n+remaining[k],0);

@@ -1,7 +1,7 @@
 import re, sys
 from pathlib import Path
-from rule_symbols import ALIASES,rewrite
-s=rewrite(Path(sys.argv[1]).read_text(),ALIASES,verify_names=True)
+from rule_symbols import build_aliases,function_aliases,rewrite
+source=Path(sys.argv[1]).read_text();symbol_aliases=build_aliases(source);s=rewrite(source,symbol_aliases,verify_names=True)
 # lex only; preserve literal contents
 pattern=r"""//[^\n]*|/\*[\s\S]*?\*/|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[a-zA-Z_][a-zA-Z0-9_]*|\d+|==|!=|>=|<=|&&|\|\||\s+|."""
 t=[m.group() for m in re.finditer(pattern,s) if not (m.group().isspace() or m.group().startswith(('//','/*')))]
@@ -22,7 +22,7 @@ def base36(n):
     while True:
         n,r=divmod(n,36);out=chars[r]+out
         if n==0:return out
-aliases={x:'Z'+base36(n) for n,x in enumerate(sorted(names))}
+aliases=function_aliases(s);assert set(aliases)==names
 assert not set(aliases.values()) & set(t)
 for i in range(len(t)-1):
  if t[i] in aliases and t[i+1]=='(' and (i==0 or t[i-1]!='.'):
@@ -48,7 +48,7 @@ while True:
 s=''
 for i,x in enumerate(t):
  if i and ((re.match(r'[A-Za-z0-9_]',x) and re.search(r'[A-Za-z0-9_]$',t[i-1])) or (t[i-1]=='/' and x=='/')):s+=' '
- if x=='/' and i+1<len(t) and (t[i+1].isdigit() or (t[i+1]=='line')):s+=' / '
+ if x=='/' and i+1<len(t) and (t[i+1].isdigit() or (t[i+1]==symbol_aliases.get('line','line'))):s+=' / '
  else:s+=x
  if x==';':s+='\n'
 Path(sys.argv[2]).write_text(s+'\n')

@@ -1,7 +1,7 @@
-import {mountInlineMaster} from '../shared/inline-master.mjs?v=inline1';
+import {mountInlineMaster} from '../shared/inline-master.mjs?v=ops2';
 import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
-import {postSparkBranchSale} from './branch-spark-store.mjs?v=pricing4';
-import {allocateInvoiceDiscount,quoteBasket,quoteLines} from './quote-model.mjs?v=pricing4';
+import {postSparkBranchSale} from './branch-spark-store.mjs?v=ops2';
+import {allocateInvoiceDiscount,quoteBasket,quoteLines} from './quote-model.mjs?v=ops2';
 import {matchingWholesaleRate,wholesaleVersion} from './wholesale-model.mjs?v=wholesale1';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
@@ -10,7 +10,7 @@ const app=initializeApp({apiKey:'AIzaSyAkLxyX9UOCk7AwwMdGiZ8ITiR_rKrFfmA',authDo
 const provider=new GoogleAuthProvider();provider.setCustomParameters({prompt:'select_account'});
 const $=id=>document.getElementById(id), e=(tag,txt)=>{const n=document.createElement(tag);if(txt!=null)n.textContent=txt;return n;};
 const methods=['cash','card','cliq'],money=n=>(n/1000).toFixed(3)+' د.ا';
-let account=null,profile=null,branch=null,state=[],cart=new Map(),generation=0,pending=null,busy=false,online=false,newRules=false,quoteSelected=null,wholesaleCustomers=[],wholesaleRates=new Map(),wholesaleReady=false,lastQuoteMode=null;
+let account=null,profile=null,branch=null,state=[],cart=new Map(),generation=0,pending=null,busy=false,online=false,newRules=false,threeRules=false,quoteSelected=null,wholesaleCustomers=[],wholesaleRates=new Map(),wholesaleReady=false,lastQuoteMode=null;
 const masterContext=()=>({uid:account?.uid,branch:branch?.id,member:profile,pricing:branch?.pricing});
  function adoptItem(x){
   if(x.stock&&x.price&&!state.some(p=>p.id===x.id)){state.push({id:x.id,sku:x.sku,barcode:x.barcode,name:x.name,qty:x.stock.qty,costVersion:x.stock.costVersion,trackSerial:false,price:x.price.sellFils,taxBps:x.price.taxBps});state.sort((a,b)=>a.name.localeCompare(b.name,'ar'));}
@@ -24,6 +24,7 @@ const masterContext=()=>({uid:account?.uid,branch:branch?.id,member:profile,pric
 const root=['erp','catchmobile'],col=(...p)=>collection(db,...root,...p),ref=(...p)=>doc(db,...root,...p);
 const goodBranch=s=>/^[A-Za-z0-9_-]{1,40}$/.test(s)&&s!=='.'&&s!=='..'&&!s.startsWith('pos-test-');
 const postingMember=()=>profile?.role==='owner'||(profile?.role==='cashier'&&['branch.read','inventory.read','sales.write','finance.write'].every(k=>profile.permissions?.includes(k)));
+const cartLimit=()=>threeRules?3:newRules?2:1;
 const holdKey=()=>['catch-held-cart-v1',account.uid,branch.id].join(':');
 const key=()=>['catch-operational-pending',account.uid,branch.id].join(':');
 const moneyValue=s=>typeof s==='number'&&Number.isFinite(s)&&s>=0&&s<=1e6&&Math.abs(s*1000-Math.round(s*1000))<0.00001?Math.round(s*1000):null;
@@ -41,6 +42,10 @@ async function availability(id){
  try{return (await getDocFromServer(ref('branches',id,'settings','pos'))).data()?.enabled===true;}
  catch{return false;}
 }
+async function threeAvailability(id){
+ if(!postingMember())return false;
+ try{await getDocFromServer(ref('branches',id,'releaseCapabilities','posThreeLines'));return true;}catch{return false;}
+}
 async function bundleAvailability(id){
  if(!postingMember())return false;
  try{await getDocFromServer(ref('branches',id,'releaseCapabilities','posBasketAndReturn'));return true;}catch{return false;}
@@ -54,7 +59,7 @@ function renderProducts(){
  for(const p of rows.slice(0,30)){
   const row=e('div'),btn=e('button','اضف للسلة');row.className='branch-row';
   const valid=p.qty>0&&p.price!=null&&p.taxBps!=null;
-  btn.type='button';btn.disabled=!!quoteSelected||!valid||!!pending||busy||(cart.size>=(newRules?2:1)&&!cart.has(p.id))||(p.trackSerial&&!cart.has(p.id)&&[...cart.values()].some(x=>x.p.trackSerial));btn.onclick=()=>add(p);
+  btn.type='button';btn.disabled=!!quoteSelected||!valid||!!pending||busy||(cart.size>=cartLimit()&&!cart.has(p.id))||(p.trackSerial&&!cart.has(p.id)&&[...cart.values()].some(x=>x.p.trackSerial));btn.onclick=()=>add(p);
   row.append(e('strong',p.name),e('small',[p.sku||p.id,'متاح '+p.qty,p.price==null?'بدون سعر معتمد':money(p.price),p.taxBps==null?'الضريبة غير محددة':null].filter(Boolean).join(' | ')),btn);out.append(row);
  }
 }
@@ -74,14 +79,14 @@ async function add(p){
  }catch(x){if(g===generation)status(x.message);}
 }
 function summary(){
- let total=0,valid=cart.size>0&&cart.size<=(newRules?2:1);const used=new Set();
+ let total=0,valid=cart.size>0&&cart.size<=cartLimit();const used=new Set();
  for(const c of cart.values()){
   const qty=c.p.trackSerial?c.selected.length:c.qty;
   if(!Number.isInteger(qty)||qty<1||qty>c.p.qty||qty>999||(c.p.trackSerial&&qty!==1)||c.selected.some(s=>{if(used.has(s))return true;used.add(s);return false;})){valid=false;continue;}
   const base=qty*c.p.price;total+=base+Math.floor((base*c.p.taxBps+5000)/10000);
  }
  if(used.size>30||!Number.isSafeInteger(total)||total<=0||total>1e9)valid=false;
- if(!quoteSelected&&cart.size>1&&[...cart.values()].some(c=>c.p.trackSerial))valid=false;
+ if(!quoteSelected&&cart.size===2&&[...cart.values()].some(c=>c.p.trackSerial))valid=false;
  const paid=Object.fromEntries(methods.map(k=>[k,moneyValue($(k).valueAsNumber)]));
  const sum=Object.values(paid).includes(null)?null:Object.values(paid).reduce((a,b)=>a+b,0);
  $('due').textContent='الاجمالي شامل الضريبة: '+money(total)+(sum==null?'':' | المدفوع: '+money(sum));
@@ -91,7 +96,7 @@ function summary(){
 }
 function renderBasket(){
  $('basket').replaceChildren();
- $('posting-note').textContent=pending?'في فاتورة غير مؤكدة؛ اعد نفس المعاملة قبل اضافة فاتورة جديدة.':quoteSelected?'تسعيرة معتمدة: '+(quoteSelected.kind==='wholesale'?'جملة':'خصم')+' | '+quoteSelected.id:online?(newRules?'ترحيل مباشر: حتى صنفين عاديين او جهاز واحد. سلة مختلطة مع جهاز تحتاج تسعيرة معتمدة.':'ترحيل مباشر: صنف واحد حاليا. تحديث القواعد مطلوب لتفعيل سلة الصنفين والمرتجعات.'):'عرض وتجهيز سلة فقط. الترحيل غير مفعل لهذا الفرع او الحساب.';
+ $('posting-note').textContent=pending?'في فاتورة غير مؤكدة؛ اعد نفس المعاملة قبل اضافة فاتورة جديدة.':quoteSelected?'تسعيرة معتمدة: '+(quoteSelected.kind==='wholesale'?'جملة':'خصم')+' | '+quoteSelected.id:online?(threeRules?'ترحيل مباشر: حتى ثلاثة اصناف مختلفة وجهاز مسلسل واحد. سلة الصنفين المختلطة تحتاج تسعيرة معتمدة.':newRules?'ترحيل مباشر: حتى صنفين عاديين او جهاز واحد. سلة مختلطة مع جهاز تحتاج تسعيرة معتمدة.':'ترحيل مباشر: صنف واحد حاليا. تحديث القواعد مطلوب لتفعيل سلة الصنفين والمرتجعات.'):'عرض وتجهيز سلة فقط. الترحيل غير مفعل لهذا الفرع او الحساب.';
  $('publish').textContent=pending?'اعد نفس المعاملة':'تسجيل فاتورة بيع';
  for(const k of methods)$(k).disabled=!!pending;
  for(const [id,c] of cart){
@@ -113,16 +118,16 @@ async function loadBranch(id){
  const g=++generation;branch=null;refreshMasters();pending=null;quoteSelected=null;state=[];cart=new Map();wholesaleRates=new Map();wholesaleReady=false;lastQuoteMode=null;for(const k of methods)$(k).value='0';$('workspace').hidden=true;$('receipts').replaceChildren();status('جاري تحميل بيانات المخزون الفعلي…');
  try{
   const b=await getDocFromServer(ref('branches',id));if(!b.exists()||b.data().active!==true)throw Error('الفرع غير متاح.');
-  const [inv,catalog,pricing,ready,bundleReady]=await Promise.all([
+  const [inv,catalog,pricing,ready,bundleReady,threeReady]=await Promise.all([
    readAll(col('branches',id,'inventory')),readAll(col('branches',id,'catalog')),
-   readAll(b.data().pricing==='independent'?col('branches',id,'priceLists'):col('centralPrices')),availability(id),bundleAvailability(id)
+   readAll(b.data().pricing==='independent'?col('branches',id,'priceLists'):col('centralPrices')),availability(id),bundleAvailability(id),threeAvailability(id)
   ]);
   if(generation!==g)return;
   const products=new Map(catalog.map(x=>[x.id,x])),prices=new Map(pricing.map(x=>[x.productId||x.id,x]));
   state=inv.flatMap(i=>{const p=products.get(i.productId),r=prices.get(i.productId);if(!p||p.active===false||!Number.isSafeInteger(i.qty))return [];
    return [{id:i.productId,sku:p.sku,barcode:p.barcode,name:p.name??i.productId,qty:i.qty,costVersion:i.costVersion,trackSerial:p.trackSerial===true,
      price:r?.active===false?null:(Number.isSafeInteger(r?.sellFils)&&r.sellFils>=0&&r.sellFils<=1e9?r.sellFils:null),taxBps:Number.isSafeInteger(r?.taxBps)&&(r?.taxBps)>=0&&(r?.taxBps)<=10000?(r?.taxBps):null}];});
-  state.sort((a,b)=>a.name.localeCompare(b.name,'ar'));branch={id,name:b.data().name||id,pricing:b.data().pricing};online=ready;newRules=bundleReady;refreshMasters();
+  state.sort((a,b)=>a.name.localeCompare(b.name,'ar'));branch={id,name:b.data().name||id,pricing:b.data().pricing};online=ready;newRules=bundleReady;threeRules=threeReady;refreshMasters();
   try{pending=JSON.parse(localStorage.getItem(key())||'null');}catch{throw Error('تعذر استعادة معرف فاتورة سابقة؛ راجع البيانات قبل تسجيل فاتورة جديدة.');}$('workspace').hidden=false;$('load-receipts').disabled=!(profile.role==='owner'||profile.permissions?.includes('sales.read'));status('مخزون فرع '+(b.data().name||id));renderProducts();renderBasket();await setupQuotes(g);
  }catch(x){if(generation===g)status(x.code==='permission-denied'?'حسابك ما عنده صلاحية مخزون هالفرع.':x.message);}
 }
@@ -133,7 +138,7 @@ function readHeld(){
 }
 function updateHeldButtons(){
  const held=readHeld();
- $('hold').disabled=!branch||!account||!postingMember()||!cart.size||(cart.size>1&&[...cart.values()].some(c=>c.p.trackSerial))||!!quoteSelected||!!pending||busy||!!held;
+ $('hold').disabled=!branch||!account||!postingMember()||!cart.size||(cart.size===2&&[...cart.values()].some(c=>c.p.trackSerial))||!!quoteSelected||!!pending||busy||!!held;
  $('resume').disabled=!held||cart.size>0||!!pending||busy;
  $('discard-held').disabled=!held||!!pending||busy;
  $('held-state').textContent=held?'فاتورة معلقة على هذا الجهاز؛ لا تحجز المخزون ولا تسجل مبيعات.':'';
@@ -159,7 +164,7 @@ $('resume').onclick=async()=>{
  if($('resume').disabled)return;const tag=generation,held=readHeld();if(!held)return;
  busy=true;renderBasket();renderProducts();
  try{
-  if(held.uid!==account.uid||held.branch!==branch.id||!Array.isArray(held.items)||held.items.length<1||held.items.length>(newRules?2:1))throw Error('بيانات المسودة غير صالحة.');
+  if(held.uid!==account.uid||held.branch!==branch.id||!Array.isArray(held.items)||held.items.length<1||held.items.length>cartLimit())throw Error('بيانات المسودة غير صالحة.');
   const loaded=new Map();let priceChanged=false;
   for(const x of held.items){
    const p=state.find(p=>p.id===x.sku);
@@ -171,7 +176,7 @@ $('resume').onclick=async()=>{
    loaded.set(p.id,{p,qty:x.qty,serials,selected:p.trackSerial?x.serials:[]});
   }
   if(priceChanged&&!confirm('تغير السعر او الضريبة لبعض الاصناف. هل تريد استئناف السلة بالسعر المعتمد الحالي؟'))return;
-  if(loaded.size>1&&[...loaded.values()].some(c=>c.p.trackSerial))throw Error('لا يمكن الجمع بين جهاز مسلسل وصنف اخر.');
+  if(([...loaded.values()].filter(c=>c.p.trackSerial).length>1)||(loaded.size===2&&[...loaded.values()].some(c=>c.p.trackSerial)))throw Error('لا يمكن الجمع بين جهاز مسلسل وصنف اخر.');
   await finishHeld(held,'released');if(tag!==generation)return;cart=loaded;status('تم استئناف السلة. ادخل الدفعات ثم راجع الاجمالي.');
  }catch(e){if(tag===generation)status(e.message);}
  finally{busy=false;if(tag===generation){renderBasket();renderProducts();}}
@@ -344,6 +349,7 @@ async function refreshQuotes(){
        if(g!==generation)return;
        prepared.set(l.sku,{p:{...p,price:l.unitPrice},qty:l.qty,serials:l.serial?[l.serial]:[],selected:l.serial?[l.serial]:[]});
       }
+      if(prepared.size>cartLimit())throw Error('القواعد المنشورة لا تدعم حجم هذه السلة حاليا.');
       quoteSelected=q;cart=prepared;
       for(const k of methods)$(k).value='0';renderBasket();renderProducts();status('السعر المعتمد في السلة. ادخل الدفعات وسجل الفاتورة.');
      }catch(x){status(x.message);}
@@ -356,7 +362,7 @@ async function refreshQuotes(){
 $('quote-refresh').onclick=refreshQuotes;
 const receiptNumber=n=>Number.isSafeInteger(n)?String(n):'—';
 const receiptMoney=n=>Number.isSafeInteger(n)?money(n):'—';
-const receiptFormats=['spark-v1','spark-v2','spark-credit-v1','spark-exchange-v1'];
+const receiptFormats=['spark-v1','spark-v2','spark-v3','spark-credit-v1','spark-exchange-v1'];
 function child(parent,tag,t,cls){const n=e(tag,t);if(cls)n.className=cls;parent.append(n);return n;}
 function sumLine(parent,label,value,cls){const d=child(parent,'div',null,cls);child(d,'dt',label);child(d,'dd',value);}
 async function showReceipt(id){
@@ -365,7 +371,7 @@ async function showReceipt(id){
  try{
   const snap=await getDocFromServer(ref('branches',b.id,'salesReceipts',id));if(g!==generation)return;
   const r=snap.data();if(!r||!receiptFormats.includes(r.format)||!Number.isSafeInteger(r.total))throw Error('الفاتورة غير متاحة.');
-  const lines=r.format==='spark-v2'?[r.a,r.b]:[r];if(lines.some(l=>!l||!Number.isSafeInteger(l.qty)||!Number.isSafeInteger(l.total)||!Number.isSafeInteger(l.tax)))throw Error('تفاصيل الفاتورة غير مكتملة.');
+  const lines=r.format==='spark-v3'?[r.a,r.b,r.c]:r.format==='spark-v2'?[r.a,r.b]:[r];if(lines.some(l=>!l||!Number.isSafeInteger(l.qty)||!Number.isSafeInteger(l.total)||!Number.isSafeInteger(l.tax)))throw Error('تفاصيل الفاتورة غير مكتملة.');
   const sheet=e('div');sheet.className='ci-sheet';const head=child(sheet,'div',null,'ci-head'),mark=child(head,'div',null,'ci-ident');child(mark,'span','C','ci-mark');const ident=child(mark,'div');child(ident,'strong','CATCH MOBILE','ci-name');child(ident,'small',b.name,'ci-caption');
   const doc=child(head,'div',null,'ci-doc');child(doc,'h2','فاتورة بيع');child(doc,'span','#'+receiptNumber(r.number),'ci-ref');
   const main=child(sheet,'div',null,'ci-main'),meta=child(main,'dl',null,'ci-meta');for(const [k,v] of [['الفرع',b.name],['التاريخ',r.at?.toDate?.().toLocaleString('ar-JO',{timeZone:'Asia/Amman'})||'—'],['المرجع',id]])sumLine(meta,k,v);
@@ -384,17 +390,17 @@ $('load-receipts').onclick=async()=>{
  const g=generation,b=branch.id;const target=$('receipts');$('load-receipts').disabled=true;target.replaceChildren(e('p','جاري تحميل الفواتير…'));
  try{const snap=await getDocsFromServer(query(col('branches',b,'salesReceipts'),orderBy('at','desc'),limit(25)));if(g!==generation)return;target.replaceChildren();
   if(!snap.size)target.append(e('p','لا توجد فواتير مسجلة لهذا الفرع.'));
-  for(const d of snap.docs){const r=d.data(),row=e('div'),button=e('button','عرض وطباعة');row.className='receipt-row';button.type='button';button.onclick=()=>showReceipt(d.id);row.append(e('strong','فاتورة '+receiptNumber(r.number)),e('span',receiptMoney(r.total)),e('small',r.at?.toDate?.().toLocaleString('ar-JO',{timeZone:'Asia/Amman'})||'—'),button);if(['spark-v1','spark-v2'].includes(r.format)){const a=e('a','مرتجع');a.href='./returns.html?branch='+encodeURIComponent(b)+'&receipt='+encodeURIComponent(d.id);row.append(a);}target.append(row);}
+  for(const d of snap.docs){const r=d.data(),row=e('div'),button=e('button','عرض وطباعة');row.className='receipt-row';button.type='button';button.onclick=()=>showReceipt(d.id);row.append(e('strong','فاتورة '+receiptNumber(r.number)),e('span',receiptMoney(r.total)),e('small',r.at?.toDate?.().toLocaleString('ar-JO',{timeZone:'Asia/Amman'})||'—'),button);if(['spark-v1','spark-v2','spark-v3'].includes(r.format)){const a=e('a','مرتجع');a.href='./returns.html?branch='+encodeURIComponent(b)+'&receipt='+encodeURIComponent(d.id);row.append(a);}target.append(row);}
  }catch(e){if(g===generation)target.replaceChildren(e('p','تعذر قراءة الفواتير لهذا الفرع.'));}finally{if(g===generation)$('load-receipts').disabled=false;}
 };
 
 $('branch-form').onsubmit=x=>{x.preventDefault();if(!busy)loadBranch($('branch').value);};
 $('search').oninput=renderProducts;
-$('search').onkeydown=e=>{if(e.key!=='Enter'||busy||pending||quoteSelected)return;e.preventDefault();const v=e.currentTarget.value.trim().toLocaleLowerCase();if(!v)return;const hits=state.filter(p=>[p.id,p.sku,p.barcode].some(x=>String(x??'').toLocaleLowerCase()===v));if(hits.length===1){const p=hits[0];if(p.qty<=0||p.price==null||p.taxBps==null||(!cart.has(p.id)&&(cart.size>=(newRules?2:1)||p.trackSerial&&[...cart.values()].some(x=>x.p.trackSerial)))){status('الصنف غير قابل للاضافة حاليا.');return;}if(cart.has(p.id)&&!p.trackSerial){const c=cart.get(p.id);if(c.qty>=Math.min(p.qty,999)){status('وصلت للكمية المتاحة.');return;}c.qty++;renderBasket();renderProducts();}else add(p);e.currentTarget.value='';renderProducts();}else status(hits.length?'الباركود غير فريد، اختر الصنف من النتائج.':'لا يوجد باركود او SKU مطابق.');};
+$('search').onkeydown=e=>{if(e.key!=='Enter'||busy||pending||quoteSelected)return;e.preventDefault();const v=e.currentTarget.value.trim().toLocaleLowerCase();if(!v)return;const hits=state.filter(p=>[p.id,p.sku,p.barcode].some(x=>String(x??'').toLocaleLowerCase()===v));if(hits.length===1){const p=hits[0];if(p.qty<=0||p.price==null||p.taxBps==null||(!cart.has(p.id)&&(cart.size>=cartLimit()||p.trackSerial&&[...cart.values()].some(x=>x.p.trackSerial)))){status('الصنف غير قابل للاضافة حاليا.');return;}if(cart.has(p.id)&&!p.trackSerial){const c=cart.get(p.id);if(c.qty>=Math.min(p.qty,999)){status('وصلت للكمية المتاحة.');return;}c.qty++;renderBasket();renderProducts();}else add(p);e.currentTarget.value='';renderProducts();}else status(hits.length?'الباركود غير فريد، اختر الصنف من النتائج.':'لا يوجد باركود او SKU مطابق.');};
 for(const k of methods)$(k).oninput=summary;
 $('checkout').onsubmit=async x=>{
  x.preventDefault();if(busy||!branch||!account||$('publish').disabled)return;
- const g=generation,k=key(),s=summary(),draft=pending??{id:quoteSelected?.id??crypto.randomUUID(),...(quoteSelected?{approvedQuote:true,pricingQuote:quoteSelected.version==='basket-v1'}:{}),branch:branch.id,pricing:branch.pricing,lines:s.lines,payments:s.paid};
+ const g=generation,k=key(),s=summary(),draft=pending??{id:quoteSelected?.id??crypto.randomUUID(),...(quoteSelected?{approvedQuote:true,pricingQuote:['basket-v1','basket-v2'].includes(quoteSelected.version)}:{}),branch:branch.id,pricing:branch.pricing,lines:s.lines,payments:s.paid};
  try{localStorage.setItem(k,JSON.stringify(draft));}catch{status('تعذر حفظ معرف المعاملة؛ لم ترسل الفاتورة.');return;}
  pending=draft;busy=true;renderBasket();renderProducts();
  try{

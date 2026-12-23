@@ -1,4 +1,5 @@
-import {agePlan,dayOf,methods} from './model.mjs?v=advanced1';
+import {isCreditReturn} from '../payments/credit-refund-model.mjs';
+import {agePlan,dayOf,methods} from './model.mjs?v=operations1';
 const num=n=>Number.isSafeInteger(n)&&n>=0;
 const id=s=>typeof s==='string'&&s.length>0;
 const date=(v,asOf)=>{const d=dayOf(v);if(!/^\d{4}-\d{2}-\d{2}$/.test(d)||d>asOf)throw Error('تاريخ مستند غير مطابق للفترة');return d;};
@@ -6,12 +7,13 @@ const check=(ok,msg)=>{if(!ok)throw Error(msg);};
 const unique=(rows,key)=>{const map=new Map();for(const d of rows){check(id(d.id)&&!map.has(d.id),'معرف مستند غير صالح او مكرر');map.set(d.id,key(d));}return map;};
 const bands=['current','days30','days60','days90','over90'];
 const zero=()=>Object.fromEntries(bands.map(k=>[k,0]));
-export function receivableAsOf(plans,payments,asOf){
+export function receivableAsOf(plans,payments,asOf,returns=[]){
  const m=unique(plans,p=>{check(p.receiptId===p.id&&id(p.customerId)&&p.state==='open'&&date(p.at,asOf),'خطة ذمة غير مكتملة');return {p,paid:0};});
  unique(payments,p=>{const x=m.get(p.planId);check(x&&num(p.amount)&&p.amount>0&&methods.includes(p.method)&&date(p.at,asOf)>=dayOf(x.p.at),'سند تحصيل غير مرتبط بخطة سليمة');x.paid+=p.amount;});
- const rows=[];for(const [id,{p,paid}] of m){const a=agePlan(p,paid,asOf);rows.push({id,customer:p.customerId,date:dayOf(p.at),...a});}
- const groups=new Map();for(const r of rows){const g=groups.get(r.customer)??{customer:r.customer,principal:0,paid:0,outstanding:0,...zero()};for(const k of ['principal','paid','outstanding',...bands])g[k]+=r[k];groups.set(r.customer,g);}
- return {rows:rows.sort((a,b)=>b.outstanding-a.outstanding),groups:[...groups.values()].sort((a,b)=>b.outstanding-a.outstanding),totals:rows.reduce((a,r)=>{for(const k of ['principal','paid','outstanding',...bands])a[k]+=r[k];return a;},{principal:0,paid:0,outstanding:0,...zero()})};
+ const reversed=unique(returns.filter(isCreditReturn),r=>{const x=m.get(r.saleId);check(x&&r.id===r.saleId&&num(r.cancelled)&&r.paid===x.paid&&r.cancelled===x.p.principal-x.paid&&date(r.at,asOf)>=dayOf(x.p.at),'عكس ذمة غير مطابق للرصيد التاريخي');return r.cancelled;});
+ const rows=[];for(const [id,{p,paid}] of m){const a=agePlan(p,paid,asOf),cancelled=reversed.get(id)??0;rows.push({id,customer:p.customerId,date:dayOf(p.at),...a,...(reversed.has(id)?{...zero(),outstanding:0}:{}),cancelled});}
+ const groups=new Map();for(const r of rows){const g=groups.get(r.customer)??{customer:r.customer,principal:0,paid:0,outstanding:0,cancelled:0,...zero()};for(const k of ['principal','paid','outstanding','cancelled',...bands])g[k]+=r[k];groups.set(r.customer,g);}
+ return {rows:rows.sort((a,b)=>b.outstanding-a.outstanding),groups:[...groups.values()].sort((a,b)=>b.outstanding-a.outstanding),totals:rows.reduce((a,r)=>{for(const k of ['principal','paid','outstanding','cancelled',...bands])a[k]+=r[k];return a;},{principal:0,paid:0,outstanding:0,cancelled:0,...zero()})};
 }
 export function payableAsOf(receipts,returns,payments,asOf,terms=[]){
  const m=unique(receipts,r=>{check(id(r.supplierId)&&num(r.qty)&&r.qty>0&&num(r.costFils)&&num(r.totalFils)&&r.totalFils===r.qty*r.costFils&&date(r.at,asOf),'سند استلام غير مكتمل');return {r,returned:0,paid:0};});

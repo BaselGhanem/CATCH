@@ -11,7 +11,7 @@ export function payrollMath(c){
  return {commission,gross,net};
 }
 function lines(s){
- const l=s.format==='spark-v2'?[s.a,s.b]:['spark-v1','spark-credit-v1','spark-exchange-v1'].includes(s.format)?[s]:null;
+ const l=s.format==='spark-v3'?[s.a,s.b,s.c]:s.format==='spark-v2'?[s.a,s.b]:['spark-v1','spark-credit-v1','spark-exchange-v1'].includes(s.format)?[s]:null;
  require(l&&l.every(x=>x&&typeof x.sku==='string'&&Number.isSafeInteger(x.qty)&&x.qty>0&&n(x.unitPrice)&&n(x.tax)&&n(x.total)&&x.total===x.qty*x.unitPrice+x.tax)&&l.reduce((a,x)=>a+x.total,0)===s.total,'فاتورة غير مطابقة');
  return l;
 }

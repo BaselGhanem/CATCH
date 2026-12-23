@@ -7,7 +7,7 @@ export const dateKey=value=>{
 };
 const nonnegative=x=>Number.isSafeInteger(x)&&x>=0;
 export function saleLines(s){
- const lines=s.format==='spark-v2'?[s.a,s.b]:['spark-v1','spark-credit-v1','spark-exchange-v1'].includes(s.format)?[s]:[];
+ const lines=s.format==='spark-v3'?[s.a,s.b,s.c]:s.format==='spark-v2'?[s.a,s.b]:['spark-v1','spark-credit-v1','spark-exchange-v1'].includes(s.format)?[s]:[];
  if(!lines.length||!lines.every(x=>x&&typeof x.sku==='string'&&nonnegative(x.qty)&&x.qty>0&&nonnegative(x.total)&&nonnegative(x.unitPrice)&&nonnegative(x.tax)&&x.total===x.qty*x.unitPrice+x.tax)||!nonnegative(s.total)||lines.reduce((a,x)=>a+x.total,0)!==s.total)return null;
  return lines;
 }

@@ -6,15 +6,16 @@ const deny=x=>{throw Object.assign(Error(x),{definite:true});};
 const totalTax=(line)=>Math.floor((line.qty*line.expectedPrice*line.expectedTaxBps+5000)/10000);
 export async function postSparkBranchSale(db,uid,draft){
  const {id,branch,lines,payments,pricing,pricingQuote=false}=draft??{};
- if(!safe(id)||!safe(branch)||!Array.isArray(lines)||lines.length<1||lines.length>2)deny('هالنسخة بتسجل صنف او صنفين كحد اقصى.');
+ if(!safe(id)||!safe(branch)||!Array.isArray(lines)||lines.length<1||lines.length>3)deny('هالنسخة بتسجل حتى ثلاثة اصناف.');
  const parsed=lines.map(l=>{
   const serial=l?.serials?.[0]??null;
   if(!l||!safe(l.sku)||!Number.isSafeInteger(l.qty)||l.qty<1||l.qty>999||!Array.isArray(l.serials)||l.serials.length>1||
    (serial!==null&&(!safe(serial)||l.qty!==1))||!money(l.expectedPrice)||!Number.isInteger(l.expectedTaxBps)||l.expectedTaxBps<0||l.expectedTaxBps>10000)deny('راجع الصنف والكمية والرقم التسلسلي.');
   return {...l,serial};
  });
- const bundled=parsed.length===2;
- if((pricingQuote&&!['central','independent'].includes(pricing))||(bundled&&((pricingQuote?parsed.filter(l=>l.serial!==null).length>1:parsed.some(l=>l.serial!==null))||parsed[0].sku===parsed[1].sku||!['central','independent'].includes(pricing))))deny('سلة الصنفين للاصناف بدون رقم تسلسلي فقط.');
+ const bundled=parsed.length>1,three=parsed.length===3,format=three?'spark-v3':bundled?'spark-v2':'spark-v1';
+ if((pricingQuote||bundled)&&!['central','independent'].includes(pricing))deny('راجع سياسة التسعير.');
+ if(new Set(parsed.map(l=>l.sku)).size!==parsed.length||parsed.filter(l=>l.serial!==null).length>1||(!pricingQuote&&!three&&bundled&&parsed.some(l=>l.serial!==null)))deny('حتى ثلاثة اصناف مختلفة وجهاز مسلسل واحد؛ سلة الصنفين المختلطة تحتاج تسعيرة معتمدة.');
  const paid=Object.fromEntries(methods.map(k=>[k,payments?.[k]]));
  if(!Object.values(paid).every(money))deny('راجع الدفعات.');
  const root=['erp','catchmobile','branches',branch], at=(...p)=>doc(db,...root,...p);
@@ -23,8 +24,8 @@ export async function postSparkBranchSale(db,uid,draft){
  return runTransaction(db,async tx=>{
   const past=await tx.get(receipt);
   if(past.exists()){
-   const d=past.data(), prior=bundled?[d.a,d.b]:[d];
-   if(d.format!==(bundled?'spark-v2':'spark-v1')||d.actor!==uid||(d.pricingQuote===true)!==pricingQuote||
+   const d=past.data(), prior=three?[d.a,d.b,d.c]:bundled?[d.a,d.b]:[d];
+   if(d.format!==format||d.actor!==uid||(d.pricingQuote===true)!==pricingQuote||
     prior.some((row,i)=>!row||row.sku!==parsed[i].sku||row.qty!==parsed[i].qty||
       row.serial!==parsed[i].serial||row.unitPrice!==parsed[i].expectedPrice||row.tax!==totalTax(parsed[i]))||
     methods.some(k=>d.paid?.[k]!==paid[k]))deny('معرف الفاتورة مرتبط ببيانات مختلفة.');
@@ -44,8 +45,8 @@ export async function postSparkBranchSale(db,uid,draft){
   const prev=c.data()?.seq??0;if(!Number.isSafeInteger(prev)||prev<0||prev>=999999999)deny('عداد الفواتير يحتاج مراجعة.');
   const number=prev+1, total=before.reduce((n,x)=>n+x.line.total,0);
   if(!money(total)||methods.reduce((n,k)=>n+paid[k],0)!==total)deny('الدفعات لا تطابق اجمالي الفاتورة.');
-  const timestamp=serverTimestamp(), items=bundled?{a:before[0].line,b:before[1].line,pricing}:before[0].line;
-  tx.set(receipt,{format:bundled?'spark-v2':'spark-v1',...(pricingQuote?{pricingQuote:true,pricing}:{}),actor:uid,at:timestamp,number,paid,...items,total});
+  const timestamp=serverTimestamp(), items=three?{a:before[0].line,b:before[1].line,c:before[2].line,pricing}:bundled?{a:before[0].line,b:before[1].line,pricing}:before[0].line;
+  tx.set(receipt,{format,...(three||pricingQuote?{pricingQuote,pricing}:{}),actor:uid,at:timestamp,number,paid,...items,total});
   tx.set(counter,{seq:number,lastId:id,at:timestamp});
   for(let i=0;i<before.length;i++)tx.update(itemRefs[i],{qty:before[i].qty-before[i].line.qty,lastSaleId:id,updatedAt:timestamp});
   if(device)tx.update(device,{status:'مباع',saleId:id,updatedAt:timestamp});

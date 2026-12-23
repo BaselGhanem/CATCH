@@ -1,7 +1,7 @@
 import {doc,collection,query,where,limit,getDocFromServer,getDocsFromServer,runTransaction,serverTimestamp,Timestamp,setDoc} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
-import {payrollMath,salesCommissionBasis,validMonth} from './payroll-model.mjs';
-import {localDay,dayOf} from './model.mjs';
-import {fils} from './cash-model.mjs';
+import {payrollMath,salesCommissionBasis,validMonth} from './payroll-model.mjs?v=basket3';
+import {localDay,dayOf} from './model.mjs?v=basket3';
+import {fils} from './cash-model.mjs?v=basket3';
 import {exportXlsx} from '../exports/xlsx.mjs';
 const $=id=>document.getElementById(id),el=(tag,text)=>{const e=document.createElement(tag);e.textContent=text;return e;};
 const format=n=>(n/1000).toLocaleString('en-JO',{minimumFractionDigits:3,maximumFractionDigits:3})+' JOD';

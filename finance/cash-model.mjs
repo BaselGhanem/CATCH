@@ -1,5 +1,6 @@
+import {isCreditReturn} from '../payments/credit-refund-model.mjs';
 import {validRepairPayment} from './repair-finance-model.mjs?v=20261223-3';
-import {validSettlement} from './settlements-model.mjs';
+import {validSettlement} from './settlements-model.mjs?v=basket3';
 const channels=['cash','card','cliq'];
 const valid=n=>Number.isSafeInteger(n)&&n>=0&&n<=Number.MAX_SAFE_INTEGER;
 export function fils(value){
@@ -16,9 +17,9 @@ export function reconcile(session,{sales=[],collections=[],expenses=[],returns=[
  const safeAdd=(o,k,n)=>{if(!channels.includes(k)||!valid(n)||!valid(o[k]+n))throw Error('سجل تسوية غير صالح.');o[k]+=n;};
  const repairIn={cash:0,card:0,cliq:0};let refundReview=0;const supplierOut={cash:0,card:0,cliq:0},refundOut={cash:0,card:0,cliq:0},transferOut={cash:0,card:0,cliq:0},transferIn={cash:0,card:0,cliq:0},payrollOut={cash:0,card:0,cliq:0};
  for(const s of scoped(sales)){
-  if(!['spark-v1','spark-v2','spark-credit-v1','spark-exchange-v1'].includes(s.format)||!s.paid||!channels.every(k=>valid(s.paid[k]))||!valid(s.total))throw Error('فاتورة غير مدعومة ضمن الجلسة.');
+  if(!['spark-v1','spark-v2','spark-v3','spark-credit-v1','spark-exchange-v1'].includes(s.format)||!s.paid||!channels.every(k=>valid(s.paid[k]))||!valid(s.total))throw Error('فاتورة غير مدعومة ضمن الجلسة.');
   const tender=channels.reduce((n,k)=>n+s.paid[k],0);
-  if(tender>s.total||(s.format==='spark-exchange-v1'&&(!valid(s.tradeCredit)||tender+s.tradeCredit!==s.total))||(['spark-v1','spark-v2'].includes(s.format)&&tender!==s.total))throw Error('دفعات فاتورة غير متطابقة.');
+  if(tender>s.total||(s.format==='spark-exchange-v1'&&(!valid(s.tradeCredit)||tender+s.tradeCredit!==s.total))||(['spark-v1','spark-v2','spark-v3'].includes(s.format)&&tender!==s.total))throw Error('دفعات فاتورة غير متطابقة.');
   for(const k of channels)safeAdd(invoice,k,s.paid[k]);
  }
  for(const p of scoped(collections)){if(!valid(p.amount)||p.amount<=0)throw Error('سند تحصيل غير صالح.');safeAdd(payment,p.method,p.amount);}
@@ -32,7 +33,7 @@ export function reconcile(session,{sales=[],collections=[],expenses=[],returns=[
   else if(x.kind==='refund_mixed'){for(const k of channels){safeAdd(refundOut,k,x.allocation[k]);safeAdd(outflows,k,x.allocation[k]);}}
   else {if(channels.includes(x.from)){safeAdd(transferOut,x.from,x.amount);safeAdd(outflows,x.from,x.amount);}if(channels.includes(x.to)){safeAdd(transferIn,x.to,x.amount);safeAdd(inflows,x.to,x.amount);}}
  }
- for(const r of scoped(returns)){if(!valid(r.total)||!valid(refundReview+r.total))throw Error('سجل مردود غير صالح.');refundReview+=r.total;}
+ for(const r of scoped(returns)){const amount=isCreditReturn(r)?r.refundDue:r.total;if(!valid(amount)||!valid(refundReview+amount))throw Error('سجل مردود غير صالح.');refundReview+=amount;}
  for(const k of channels){safeAdd(inflows,k,invoice[k]);safeAdd(inflows,k,payment[k]);}
  const expected=Object.fromEntries(channels.map(k=>[k,(k==='cash'?session.openingCash:0)+inflows[k]-outflows[k]]));
  if(!Object.values(expected).every(Number.isSafeInteger))throw Error('اجمالي خارج النطاق.');

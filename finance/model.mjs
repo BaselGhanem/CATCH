@@ -1,6 +1,7 @@
+import {isCreditReturn,validCreditReturn} from '../payments/credit-refund-model.mjs';
 import {allocatedTerms} from '../payments/installment-model.mjs?v=advanced1';
 import {repairMoney,repairKey,validRepairPayment} from './repair-finance-model.mjs?v=20261223-3';
-import {validSettlement} from './settlements-model.mjs';
+import {validSettlement} from './settlements-model.mjs?v=basket3';
 const money = n => Number.isSafeInteger(n) && n >= 0;
 const dayFormatter = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Amman',year:'numeric',month:'2-digit',day:'2-digit'});
 export const localDay = d => {const x=Object.fromEntries(dayFormatter.formatToParts(d).map(p=>[p.type,p.value]));return x.year+'-'+x.month+'-'+x.day;};
@@ -10,8 +11,8 @@ export const accounts = {
  cogs:'تكلفة المبيعات',refund:'مردودات مستحقة التسوية',supplier:'مشتريات مستحقة المطابقة',wip:'قطع صيانة قيد التسوية',repairDue:'ذمم صيانة موثقة',repairBilled:'مقابل صيانة قبل فصل الضريبة',opening:'ارصدة افتتاحية قيد المطابقة',expense:'مصاريف تشغيلية',payroll:'صافي رواتب مدفوعة (موثقة)'
 };
 export const methods=['cash','card','cliq'];
-const supported=new Set(['spark-v1','spark-v2','spark-credit-v1','spark-exchange-v1']);
-const linesOf=s=>s.format==='spark-v2'?[s.a,s.b]:[s];
+const supported=new Set(['spark-v1','spark-v2','spark-v3','spark-credit-v1','spark-exchange-v1']);
+const linesOf=s=>s.format==='spark-v3'?[s.a,s.b,s.c]:s.format==='spark-v2'?[s.a,s.b]:[s];
 const ident = x => typeof x==='string'&&x.length>0;
 function purchaseCost(line,costs){
  const c=costs.get(line.costVersion);
@@ -42,10 +43,13 @@ export function project({sales=[],returns=[],purchases=[],purchaseReturns=[],par
  }
  for(const r of returns){
   if(r.format!=='return-spark-v1'||!money(r.total)||!money(r.qty)||r.qty<1||!money(r.beforeQty)||!['sellable','damaged'].includes(r.condition)){invalidReturns++;bad(r.id,'مردود غير مكتمل');continue;}
-  summary.returns+=r.total;summary.refundsToReconcile+=r.total;
+  summary.returns+=r.total;
   const original=originals.get(r.saleId),line=original&&linesOf(original).find(l=>l?.sku===r.sku),date=dayOf(r.at);
+  const credit=isCreditReturn(r);
+  if(credit&&!validCreditReturn(r,original)){invalidReturns++;bad(r.id,'عكس ذمة غير مطابق');continue;}
+  summary.refundsToReconcile+=credit?r.refundDue:r.total;
   if(!line||!money(line.qty)||line.qty<r.beforeQty+r.qty||!money(line.tax)||!money(line.total)||!money(line.unitPrice)||line.total!==line.qty*line.unitPrice+line.tax||Math.floor(line.total*(r.beforeQty+r.qty)/line.qty)-Math.floor(line.total*r.beforeQty/line.qty)!==r.total){missingReturnTax++;bad(r.id,'مرجع الفاتورة الاصلية غير متاح');}
-  else {const tax=r.total-r.qty*line.unitPrice;summary.returnTax+=tax;add('RETURN/'+r.id,date,'مردود فاتورة '+r.saleNumber,{returns:r.total-tax,tax},{refund:r.total});}
+  else {const tax=r.total-r.qty*line.unitPrice;summary.returnTax+=tax;add('RETURN/'+r.id,date,'مردود فاتورة '+r.saleNumber,{returns:r.total-tax,tax},credit?{refund:r.refundDue,receivable:r.cancelled}:{refund:r.total});}
   if(costAllowed&&r.condition==='sellable'){const c=purchaseCost(r,costs);if(c===null){missingCosts++;bad(r.id,'تكلفة المردود غير متاحة');}else{summary.returnedCost+=c;add('RET-COST/'+r.id,date,'استرجاع مخزون صالح',{inventory:c},{cogs:c});}}
  }
  if(costAllowed){

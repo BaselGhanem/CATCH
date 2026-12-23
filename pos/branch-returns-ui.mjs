@@ -2,7 +2,7 @@ import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verif
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import {getFirestore,doc,getDocFromServer,runTransaction,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
-import {requestBranchReturn,postBranchReturn,branchReceipt,returnLines} from './branch-return-store.mjs';
+import {requestBranchReturn,postBranchReturn,branchReceipt,returnLines} from './branch-return-store.mjs?v=basket3';
 const app=initializeApp({apiKey:'AIzaSyAkLxyX9UOCk7AwwMdGiZ8ITiR_rKrFfmA',authDomain:'catch-262b5.firebaseapp.com',projectId:'catch-262b5',appId:'1:596446097181:web:d54fac69ddafa0d9273bf4'}),auth=getAuth(app),db=getFirestore(app);
 const provider=new GoogleAuthProvider();
 const $=id=>document.getElementById(id),status=t=>$('status').textContent=t,money=n=>(n/1000).toFixed(3)+' د.ا';
@@ -52,6 +52,7 @@ async function openRequest(b,id,current){
  if(!current()||f('branch')!==b)return;
  const d=a.data(),x=i.data();
  if(!d||!x||d.kind!=='sale_return'||d.reference!==id)throw Error('ما في طلب مرتجع بهذا المعرف.');
+ if(Object.hasOwn(x,'refundDue'))throw Error('هذا طلب عكس ذمة. افتحه من سند دفعة الاقساط لعرض المبلغ الملغى والصرف قبل الاعتماد.');
  opened={b,id,d,x};
  $('details').textContent=['فاتورة '+x.saleId,'الصنف '+x.sku,'الكمية '+x.qty,x.condition==='damaged'?'تالف':'صالح للبيع','السبب: '+x.reason,'حالة الطلب: '+({pending:'بانتظار المراجعة',approved:'معتمد',rejected:'مرفوض',cancelled:'ملغى'}[d.status]||d.status)].join(' | ');
  const reviewer=profile.role==='owner'||(profile.role==='branch_manager'&&profile.permissions?.includes('sales.approve'));

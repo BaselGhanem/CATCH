@@ -66,14 +66,14 @@ def base36(n):
         if n==0:return out
 
 if __name__ == "__main__":
-    from rule_symbols import ALIASES,rewrite
-    a=index(Path(sys.argv[1]).read_text()); b=index(rewrite(Path(sys.argv[2]).read_text(),{v:k for k,v in ALIASES.items()}))
-    aliases={'Z'+base36(n):name for n,name in enumerate(sorted(a[0]))}
+    from rule_symbols import build_aliases,function_aliases,rewrite
+    source=Path(sys.argv[1]).read_text();a=index(source); b=index(rewrite(Path(sys.argv[2]).read_text(),{v:k for k,v in build_aliases(source).items()}))
+    aliases={v:k for k,v in function_aliases(rewrite(source,build_aliases(source))).items()}
     # Replace identifiers in calls/declarations only (not literals or object member methods).
     def undo(s):
-        pattern=LITERALS+r"|(Z[0-9a-z]+)(?=\()"
-        return re.sub(pattern,lambda m:aliases[m.group(1)] if m.group(1) in aliases else m.group(),s)
-    assert a[0]=={aliases[k]:undo(v.replace('function'+k+'(', 'function'+aliases[k]+'(',1)) for k,v in b[0].items()}
+        pattern=LITERALS+r"|("+"|".join(sorted(map(re.escape,aliases),key=len,reverse=True))+r")(?=\()"
+        return re.sub(pattern,lambda m:aliases[m[1]] if m[1] in aliases else m.group(),s)
+    assert a[0]=={aliases[k]:undo(v) for k,v in b[0].items()}
     assert a[2]=={aliases[k]:path for k,path in b[2].items()}
     grants=collections.Counter({(p,e):n for (p,e),n in a[1].items() if not re.fullmatch(r'allow[\w,]+:iffalse;',e)})
     assert grants==collections.Counter({(p,undo(e)):n for (p,e),n in b[1].items()})

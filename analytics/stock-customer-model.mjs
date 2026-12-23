@@ -1,5 +1,5 @@
 // Read-only operational intelligence. All quantity and customer claims are scoped to verified posted sources.
-import {dateKey,deriveSales,saleLines,DAY} from './model.mjs';
+import {dateKey,deriveSales,saleLines,DAY} from './model.mjs?v=basket3';
 const int=x=>Number.isSafeInteger(x)&&x>=0;
 const good=x=>typeof x==='string'&&/^[A-Za-z0-9_.-]{1,128}$/.test(x)&&!['.','..'].includes(x);
 const epoch=x=>x==null?NaN:+(x?.toDate?.()??new Date(x));

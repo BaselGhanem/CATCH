@@ -2,12 +2,16 @@
 import {validReference} from './model.mjs';
 const mills=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e9;
 const stamp=t=>typeof t?.toMillis==='function'&&Number.isFinite(t.toMillis());
-export function creditSummary(id,customerRef,sale,plan,ledger,publishedAt){
+export function creditSummary(id,customerRef,sale,plan,ledger,publishedAt,reversal=null,payout=null){
  if(!validReference(id)||!validReference(customerRef)||sale?.format!=='spark-credit-v1'||sale.creditId!==id||plan?.receiptId!==id||plan.customerId!==customerRef||plan.state!=='open'||!stamp(sale.at)||!Number.isSafeInteger(sale.number)||sale.number<1||!mills(sale.total)||!mills(plan.principal))throw Error('لا توجد فاتورة تقسيط مرتبطة بهذا العميل.');
  const paid=sale.paid;
  if(!paid||!['cash','card','cliq'].every(k=>mills(paid[k])))throw Error('بيانات الدفع غير مكتملة.');
  const initial=paid.cash+paid.card+paid.cliq, collected=ledger===null?0:ledger?.paid;
  if(!mills(collected)||collected>plan.principal||initial+plan.principal!==sale.total)throw Error('لا يمكن مطابقة رصيد الفاتورة مع المصدر.');
+ if(reversal){
+  if(reversal.saleId!==id||reversal.qty!==sale.qty||reversal.total!==sale.total||reversal.cancelled!==plan.principal-collected||reversal.refundDue!==initial+collected||!mills(reversal.refundDue)||(payout&&(payout.kind!=='refund'||payout.sourceId!==id||payout.amount!==reversal.refundDue)))throw Error('عكس الذمة غير مطابق للمصدر.');
+  return {kind:'credit_invoice_summary',receiptId:id,invoiceNo:sale.number,issuedAt:sale.at,totalMills:sale.total,paidMills:initial+collected,balanceMills:0,reversed:true,refundDueMills:reversal.refundDue,refundPaidMills:payout?.amount??0,publishedAt};
+ }
  return {kind:'credit_invoice_summary',receiptId:id,invoiceNo:sale.number,issuedAt:sale.at,totalMills:sale.total,paidMills:initial+collected,balanceMills:plan.principal-collected,publishedAt};
 }
 export function repairWarrantySummary(id,customerRef,intake,state,warranty,timestamp,publishedAt){

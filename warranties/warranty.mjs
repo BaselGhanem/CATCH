@@ -22,7 +22,7 @@ async function load(b,id){
  let draft=null;
  if(!w&&saleAccess()){
   const s=await read(d(b,'salesReceipts',id));
-  const line=s?.format==='spark-v1'?s:s?.format==='spark-v2'?[s.a,s.b].find(l=>l?.serial):null;
+  const line=s?.format==='spark-v1'?s:s?.format==='spark-v3'?[s.a,s.b,s.c].find(l=>l?.serial):s?.format==='spark-v2'?[s.a,s.b].find(l=>l?.serial):null;
   if(line?.qty===1&&typeof line.serial==='string'&&validId(line.serial)&&validId(line.sku)&&s.at){
    const p=await read(d(b,'catalog',line.sku)),termDays=p?.warrantyDays;
    if(Number.isInteger(termDays)&&termDays>=1&&termDays<=1825){

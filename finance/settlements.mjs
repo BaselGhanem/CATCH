@@ -1,6 +1,6 @@
 import {doc,collection,query,where,limit,getDocFromServer,getDocsFromServer,runTransaction,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
-import {labels,key,refundTerms,validTransfer,mixedRefundTerms,validAllocation,nextAllocation,emptyAllocation,channels} from './settlements-model.mjs';
-import {fils} from './cash-model.mjs';
+import {labels,key,refundTerms,validTransfer,mixedRefundTerms,validAllocation,nextAllocation,emptyAllocation,channels} from './settlements-model.mjs?v=basket3';
+import {fils} from './cash-model.mjs?v=basket3';
 const $=id=>document.getElementById(id),el=(tag,txt)=>{const e=document.createElement(tag);e.textContent=txt;return e;};
 const money=n=>(n/1000).toFixed(3)+' JOD';
 const allocationText=a=>channels.map(k=>labels[k]+' '+money(a[k])).join(' | ');

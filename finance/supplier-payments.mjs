@@ -1,5 +1,5 @@
 import {doc,collection,query,where,limit,getDocFromServer,getDocsFromServer,runTransaction,serverTimestamp,Timestamp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
-import {fils} from './cash-model.mjs';
+import {fils} from './cash-model.mjs?v=basket3';
 const $=id=>document.getElementById(id), el=(tag,txt)=>{const e=document.createElement(tag);e.textContent=txt;return e;};
 const key=s=>typeof s==='string'&&/^[A-Za-z0-9_.-]{1,128}$/.test(s)&&!['.','..'].includes(s);
 const methods={cash:'نقد',card:'بطاقة',cliq:'CliQ'};

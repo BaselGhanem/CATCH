@@ -145,6 +145,20 @@ service cloud.firestore {
             && (!write || 'inventory.write' in m.permissions) && (!review || m.role == 'branch_manager')));
       }
       function pcQty(q) { return q is int && q >= 0 && q <= 1000000; }
+      function pcBatch(b,d,id,other) {
+        return !existsAfter(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/$(other)/$(id))
+          && (!d.keys().hasAny(['batchId','batchSlot'])
+            || (refId(d.batchId) && d.batchId.size() <= 32 && d.batchSlot in ['1','2','3','4','5','6']
+              && id == d.batchId+'-'+d.batchSlot));
+      }
+      function pcDevice(b,id) { return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/devices/$(id); }
+      function pcSerialCurrent(b,d) {
+        let s = get(pcDevice(b,d.serial)).data;
+        let p = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/catalog/$(d.sku)).data;
+        return s.productId == d.sku && s.status == d.expectedState && pcVersion(s) is timestamp
+          && pcVersion(s) == d.beforeVersion && p.productId == d.sku && p.get('active',true) == true && p.trackSerial == true;
+      }
+
       function pcVersion(s) { return s.get('updatedAt',s.get('openedAt',null)); }
       function pcRequest(b,id) { return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/physicalCountRequests/$(id); }
       function pcMove(b,id) { return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/physicalCountMovements/$(id); }
@@ -170,11 +184,27 @@ service cloud.firestore {
       match /{branchId}/physicalCountRequests/{id} {
         allow get,list: if pcAccess(branchId,false,false);
         allow create: if pcAccess(branchId,true,false) && refId(id)
-          && request.resource.data.keys().hasOnly(['sku','beforeQty','beforeVersion','countedQty','reason','actor','at','status','decidedBy','decidedAt','decisionReason'])
-          && refId(request.resource.data.sku) && pcQty(request.resource.data.beforeQty) && pcQty(request.resource.data.countedQty)
+          && request.resource.data.keys().hasOnly(['sku','beforeQty','beforeVersion','countedQty','reason','actor','at','status','decidedBy','decidedAt','decisionReason','batchId','batchSlot'])
+          && pcBatch(branchId,request.resource.data,id,'physicalSerialCountRequests') && refId(request.resource.data.sku) && pcQty(request.resource.data.beforeQty) && pcQty(request.resource.data.countedQty)
           && opened(request.resource.data)
           && pcCurrent(branchId,request.resource.data,get(pcInventory(branchId,request.resource.data.sku)).data);
         allow update: if request.resource.data.status == 'posted' && pcPost(branchId,id,resource.data.sku);
+        allow update: if request.resource.data.status == 'rejected' && pcAccess(branchId,true,true) && resource.data.actor != request.auth.uid
+          && decided(resource.data,request.resource.data,['rejected']);
+        allow update: if request.resource.data.status == 'cancelled' && pcAccess(branchId,true,false) && resource.data.actor == request.auth.uid
+          && decided(resource.data,request.resource.data,['cancelled']);
+      }
+      match /{branchId}/physicalSerialCountRequests/{id} {
+        allow get,list: if pcAccess(branchId,false,false);
+        allow create: if pcAccess(branchId,true,false) && refId(id)
+          && request.resource.data.keys().hasOnly(['sku','serial','expectedState','beforeVersion','observedPresent','reason','actor','at','status','decidedBy','decidedAt','decisionReason','batchId','batchSlot'])
+          && pcBatch(branchId,request.resource.data,id,'physicalCountRequests') && refId(request.resource.data.sku) && refId(request.resource.data.serial)
+          && request.resource.data.expectedState is string && request.resource.data.expectedState.size() > 0 && request.resource.data.expectedState.size() <= 50
+          && request.resource.data.observedPresent is bool && opened(request.resource.data)
+          && pcSerialCurrent(branchId,request.resource.data);
+        allow update: if request.resource.data.status == 'approved' && pcAccess(branchId,true,true)
+          && resource.data.actor != request.auth.uid && decided(resource.data,request.resource.data,['approved'])
+          && pcSerialCurrent(branchId,resource.data);
         allow update: if request.resource.data.status == 'rejected' && pcAccess(branchId,true,true) && resource.data.actor != request.auth.uid
           && decided(resource.data,request.resource.data,['rejected']);
         allow update: if request.resource.data.status == 'cancelled' && pcAccess(branchId,true,false) && resource.data.actor == request.auth.uid
@@ -687,7 +717,30 @@ service cloud.firestore {
             + (d.b == null ? 0 : d.b.qty * (d.b.retailPrice - d.b.unitPrice))
           && (d.kind == 'wholesale' || d.discountMills > 0);
       }
+      function quoteThreeLine(x) {
+        return x.keys().hasOnly(['sku','qty','serial','retailPrice','unitPrice','taxBps'])
+          && x.sku is string && x.qty is int && x.qty >= 1 && x.qty <= 999
+          && (x.serial == null || (x.serial is string && x.qty == 1))
+          && x.unitPrice is int && x.unitPrice > 0 && x.retailPrice is int && x.unitPrice <= x.retailPrice
+          && x.retailPrice <= 1000000000 && x.taxBps is int && x.taxBps >= 0 && x.taxBps <= 10000;
+      }
+      function quoteThree(d) {
+        return d.keys().hasOnly(['version','kind','allocation','a','b','c','discountMills','customerId','actor','at','status','reason','decidedBy','decidedAt','decisionReason'])
+          && d.allocation in ['item','invoice','wholesale'] && ((d.kind == 'wholesale') == (d.allocation == 'wholesale'))
+          && quoteThreeLine(d.a) && quoteThreeLine(d.b) && quoteThreeLine(d.c)
+          && d.a.sku != d.b.sku && d.a.sku != d.c.sku && d.b.sku != d.c.sku
+          && (d.a.serial == null || d.b.serial == null) && (d.c.serial == null || (d.a.serial == null && d.b.serial == null))
+          && sparkMoney(d.discountMills) && d.discountMills == d.a.qty * (d.a.retailPrice - d.a.unitPrice)
+            + d.b.qty * (d.b.retailPrice - d.b.unitPrice) + d.c.qty * (d.c.retailPrice - d.c.unitPrice)
+          && (d.kind == 'wholesale' || d.discountMills > 0);
+      }
       match /{b}/posPriceQuotes/{id} {
+        allow create: if request.resource.data.get('version','') == 'basket-v2'
+          && quoteMember(b) && refId(id) && opened(request.resource.data)
+          && request.resource.data.kind in ['discount','wholesale'] && quoteThree(request.resource.data)
+          && (request.resource.data.kind == 'discount' ? request.resource.data.customerId == null :
+            refId(request.resource.data.customerId) && quoteCustomer(b,request.resource.data))
+          && !exists(sparkSale(b,id));
         allow get, list: if quoteReviewer(b) || (quoteMember(b) && resource.data.actor == request.auth.uid);
         allow create: if quoteMember(b) && refId(id) && opened(request.resource.data)
           && request.resource.data.keys().hasOnly(['kind','sku','qty','unitPrice','retailPrice','taxBps','customerId','actor','at','status','reason','decidedBy','decidedAt','decisionReason'])
@@ -719,7 +772,7 @@ service cloud.firestore {
       function sparkCounterLink(b,n) {
         let p = sparkSale(b,n.lastId);
         let d = getAfter(p).data;
-        return d.format in ['spark-v1','spark-v2','spark-credit-v1','spark-exchange-v1'] && d.actor == request.auth.uid && d.at == request.time
+        return d.format in ['spark-v1','spark-v2','spark-v3','spark-credit-v1','spark-exchange-v1'] && d.actor == request.auth.uid && d.at == request.time
           && d.number == n.seq && !exists(p);
       }
       match /{branchId}/counters/pos {
@@ -739,9 +792,10 @@ service cloud.firestore {
     match /erp/catchmobile/branches {
       function sparkInventoryLink(b,sku,old,d) {
         let sale = getAfter(sparkSale(b,d.lastSaleId)).data;
-        return sale.format in ['spark-v1','spark-v2','spark-credit-v1'] && sale.actor == request.auth.uid && sale.at == request.time
+        return sale.format in ['spark-v1','spark-v2','spark-v3','spark-credit-v1'] && sale.actor == request.auth.uid && sale.at == request.time
           && !exists(sparkSale(b,d.lastSaleId)) && old.productId == sku && d.qty is int && d.qty >= 0
-          && (sale.get('pricingQuote',false) == true ? sparkQuotedStock(b,sku,old,d,sale)
+          && (sale.format == 'spark-v3' ? sparkThreeStock(b,sku,old,d,sale)
+          : sale.get('pricingQuote',false) == true ? sparkQuotedStock(b,sku,old,d,sale)
           : sale.format == 'spark-v2' ? sparkBundleStock(b,sku,old,d,sale)
             : (sale.sku == sku && d.qty == old.qty - sale.qty && (sale.serial != null || old.costVersion == sale.costVersion)));
       }
@@ -784,6 +838,30 @@ service cloud.firestore {
           && line.tax == int((gross * price.taxBps + 5000) / 10000) && line.total == gross + line.tax
           && (product.trackSerial == true ? (line.qty == 1 && refId(line.serial) && sparkSerialAfter(b,next.lastSaleId,line))
              : product.trackSerial == false && line.serial == null && old.costVersion == line.costVersion);
+      }
+      function sparkThreeQuotePrice(b,id,sku,sale,line,price) {
+        let q = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/posPriceQuotes/$(id)).data;
+        let term = sku == q.a.sku ? q.a : sku == q.b.sku ? q.b : q.c;
+        return price.sellFils == term.retailPrice && price.taxBps == term.taxBps && line.unitPrice <= price.sellFils
+          && (sku != sale.a.sku || q.kind == 'discount' || (q.kind == 'wholesale' && sparkWholesaleCustomer(b,q.customerId)));
+      }
+      function sparkThreeStock(b,sku,old,next,sale) {
+        let line = sku == sale.a.sku ? sale.a : sku == sale.b.sku ? sale.b : sale.c;
+        let product = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/catalog/$(sku)).data;
+        let price = sale.pricing == 'independent'
+          ? get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/priceLists/$(sku)).data
+          : get(/databases/$(database)/documents/erp/catchmobile/centralPrices/$(sku)).data;
+        let cost = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/costVersions/$(line.costVersion)).data;
+        let gross = line.qty * line.unitPrice;
+        return line.sku == sku && refId(line.costVersion) && line.qty is int && line.qty >= 1 && line.qty <= 999
+          && next.qty == old.qty - line.qty && product.get('active',true) == true
+          && price.get('active',true) == true && price.get('productId',sku) == sku
+          && sparkMoney(line.unitPrice) && (sale.pricingQuote == true ? sparkThreeQuotePrice(b,next.lastSaleId,sku,sale,line,price) : line.unitPrice == price.sellFils)
+          && cost.productId == sku && cost.get('serial',null) == line.serial && sparkMoney(cost.costFils) && line.unitPrice >= cost.costFils
+          && price.taxBps is int && price.taxBps >= 0 && price.taxBps <= 10000
+          && line.tax == int((gross * price.taxBps + 5000) / 10000) && line.total == gross + line.tax && line.total > 0
+          && (product.trackSerial == true ? (line.qty == 1 && refId(line.serial) && sparkSerialAfter(b,next.lastSaleId,line))
+            : product.trackSerial == false && line.serial == null && old.costVersion == line.costVersion);
       }
       function sparkPrices(b,d,mode,id) {
         let price = (mode == 'independent')
@@ -867,6 +945,23 @@ service cloud.firestore {
             && d.b.keys().hasOnly(['sku','qty','serial','costVersion','unitPrice','tax','total'])
             && d.total == d.a.total + d.b.total));
       }
+      function sparkThreeQuote(b,id,d) {
+        let q = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/posPriceQuotes/$(id)).data;
+        return q.version == 'basket-v2' && q.status == 'approved' && q.actor == request.auth.uid && q.decidedBy != q.actor
+          && sparkQuoteMatches(d.a,q.a) && sparkQuoteMatches(d.b,q.b) && sparkQuoteMatches(d.c,q.c);
+      }
+      function sparkThreeLine(x) {
+        return x.keys().hasOnly(['sku','qty','serial','costVersion','unitPrice','tax','total']) && refId(x.sku);
+      }
+      function sparkThreeReceipt(b,id,d) {
+        return d.keys().hasOnly(['format','actor','at','pricing','pricingQuote','number','a','b','c','total','paid'])
+          && sparkThreeLine(d.a) && sparkThreeLine(d.b) && sparkThreeLine(d.c)
+          && d.a.sku != d.b.sku && d.a.sku != d.c.sku && d.b.sku != d.c.sku
+          && (d.a.serial == null || d.b.serial == null) && (d.c.serial == null || (d.a.serial == null && d.b.serial == null))
+          && d.total == d.a.total + d.b.total + d.c.total
+          && d.pricingQuote is bool && (!d.pricingQuote || sparkThreeQuote(b,id,d))
+          && sparkBundleAllowed(b,id,d) && sparkBundleAfter(b,id,d.c.sku);
+      }
       function sparkCreditSchedule(b,id) {
         return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/installmentSchedules/$(id);
       }
@@ -882,6 +977,11 @@ service cloud.firestore {
           && sparkInventoryLink(branchId,sku,resource.data,request.resource.data);
       }
       match /{branchId}/salesReceipts/{id} {
+        allow create: if request.resource.data.format == 'spark-v3' && signed() && sparkRealBranch(branchId) && refId(id)
+          && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time
+          && request.resource.data.number is int && request.resource.data.number > 0
+          && sparkMoney(request.resource.data.total) && sparkPaid(request.resource.data)
+          && sparkThreeReceipt(branchId,id,request.resource.data);
         allow create: if signed() && sparkRealBranch(branchId) && refId(id)
           && request.resource.data.get('pricingQuote',false) == true
           && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time
@@ -932,11 +1032,12 @@ service cloud.firestore {
       function sparkSaleLink(b,id) {
         let p = sparkSale(b,id);
         let d = getAfter(p).data;
-        return d.format in ['spark-v1','spark-v2','spark-credit-v1'] && d.actor == request.auth.uid && d.at == request.time && !exists(p);
+        return d.format in ['spark-v1','spark-v2','spark-v3','spark-credit-v1'] && d.actor == request.auth.uid && d.at == request.time && !exists(p);
       }
       function sparkDeviceLink(b,serial,old,d) {
         let sale = getAfter(sparkSale(b,d.saleId)).data;
-        let line = sale.format == 'spark-v2' ? (sale.a.serial == serial ? sale.a : sale.b) : sale;
+        let line = sale.format == 'spark-v3' ? (sale.a.serial == serial ? sale.a : sale.b.serial == serial ? sale.b : sale.c)
+          : sale.format == 'spark-v2' ? (sale.a.serial == serial ? sale.a : sale.b) : sale;
         return sparkSaleLink(b,d.saleId) && line.serial == serial && line.sku == old.productId
           && line.qty == 1 && old.costVersion == line.costVersion;
       }
@@ -951,6 +1052,10 @@ service cloud.firestore {
     match /erp/catchmobile/branches/{branchId}/costVersions/{version} {
       allow get, list: if operationalScope(branchId) && cap('cost.read');
       allow create, update, delete: if false;
+    }
+    match /erp/catchmobile/branches/{branchId}/releaseCapabilities/posThreeLines {
+      allow get: if signed() && sparkRealBranch(branchId) && sparkSaleMember(branchId,me());
+      allow list, create, update, delete: if false;
     }
     match /erp/catchmobile/branches/{branchId}/releaseCapabilities/posBasketAndReturn {
       allow get: if signed() && sparkRealBranch(branchId) && sparkSaleMember(branchId,me());
@@ -1077,7 +1182,8 @@ service cloud.firestore {
         return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/salesReceipts/$(sale)/returnBalances/$(sku);
       }
       function opReturnLine(s,sku) {
-        return s.format == 'spark-v2' ? (s.a.sku == sku ? s.a : s.b) : s;
+        return s.format == 'spark-v3' ? (s.a.sku == sku ? s.a : s.b.sku == sku ? s.b : s.c)
+          : s.format == 'spark-v2' ? (s.a.sku == sku ? s.a : s.b) : s;
       }
       function opReturnActor(b) {
         return signed() && sparkRealBranch(b) && activeBranch(b) && sparkSaleMember(b,me());
@@ -1092,7 +1198,7 @@ service cloud.firestore {
           && d.actor == request.auth.uid && d.at == request.time;
       }
       function opReturnLinked(b,id,d) {
-        return d.format == 'return-spark-v1' && d.actor == request.auth.uid && d.at == request.time && !exists(opReturnDoc(b,id));
+        return d.format == 'return-spark-v1' && !('approval' in d) && d.actor == request.auth.uid && d.at == request.time && !exists(opReturnDoc(b,id));
       }
       function opReturnBalanceChange(b,sale,sku,previous,n) {
         let d = getAfter(opReturnDoc(b,n.lastId)).data;
@@ -1126,7 +1232,7 @@ service cloud.firestore {
         return (intent.actor == request.auth.uid || me().role == 'owner')
           && intent.saleId == d.saleId && intent.sku == d.sku && intent.qty == d.qty && intent.condition == d.condition
           && opReturnApproved(b,id,intent)
-          && sale.format in ['spark-v1','spark-v2'] && d.saleNumber == sale.number
+          && sale.format in ['spark-v1','spark-v2','spark-v3'] && d.saleNumber == sale.number
           && opReturnTotals(b,id,d,line)
           && (d.condition == 'damaged' || opReturnStockPair(b,id,d))
           && (d.serial == null || opReturnDevicePair(b,id,d));
@@ -1166,7 +1272,7 @@ service cloud.firestore {
       function warrantyBasis(b,saleId,d) {
         let s = get(sparkSale(b,saleId)).data;
         let line = opReturnLine(s,d.sku);
-        return s.format in ['spark-v1','spark-v2'] && line.qty == 1 && line.sku == d.sku && line.serial == d.serial
+        return s.format in ['spark-v1','spark-v2','spark-v3'] && line.qty == 1 && line.sku == d.sku && line.serial == d.serial
           && s.number == d.saleNumber && warrantyTerm(b,s,d)
           && warrantyStillSold(b,saleId,d.sku,d.serial);
       }
@@ -1192,7 +1298,7 @@ service cloud.firestore {
         let r = get(opReturnDoc(b,d.sourceId)).data;
         let sale = get(sparkSale(b,r.saleId)).data;
         return refId(d.sourceId) && r.format == 'return-spark-v1' && r.total == d.amount
-          && sale.format in ['spark-v1','spark-v2'] && sale.number == r.saleNumber
+          && sale.format in ['spark-v1','spark-v2','spark-v3'] && sale.number == r.saleNumber
           && d.to == 'customer' && d.from in ['cash','card','cliq']
           && sparkMoney(sale.paid.cash) && sparkMoney(sale.paid.card) && sparkMoney(sale.paid.cliq)
           && sale.paid.cash + sale.paid.card + sale.paid.cliq == sale.total
@@ -1206,7 +1312,7 @@ service cloud.firestore {
           && sparkMoney(x.cash) && sparkMoney(x.card) && sparkMoney(x.cliq);
       }
       function mixMultiSale(s) {
-        return s.format in ['spark-v1','spark-v2'] && sparkMoney(s.total)
+        return s.format in ['spark-v1','spark-v2','spark-v3'] && sparkMoney(s.total)
           && mixAmounts(s.paid) && s.paid.cash+s.paid.card+s.paid.cliq == s.total
           && ((s.paid.cash > 0 && s.paid.card > 0) || (s.paid.cash > 0 && s.paid.cliq > 0) || (s.paid.card > 0 && s.paid.cliq > 0));
       }
@@ -1297,9 +1403,58 @@ service cloud.firestore {
         return d.keys().hasOnly(['receiptId','at']) && refId(d.receiptId) && d.at == request.time
           && !exists(p) && x.kind in ['refund','refund_mixed'] && x.sourceId == rid && x.actor == request.auth.uid && x.at == request.time;
       }
+      function crPaid(b,sid) {
+        let p = /databases/$(database)/documents/erp/catchmobile/branches/$(b)/installmentBalances/$(sid);
+        return exists(p) ? get(p).data.paid : 0;
+      }
+      function crStock(b,sku) {
+        return /databases/$(database)/documents/erp/catchmobile/branches/$(b)/inventory/$(sku);
+      }
+      function crTerms(b,d) {
+        let s = get(sparkSale(b,d.saleId)).data;
+        let p = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/installmentSchedules/$(d.saleId)).data;
+        let paid = crPaid(b,d.saleId);
+        return refId(d.saleId) && d.saleId.size() <= 100 && s.format == 'spark-credit-v1' && s.creditId == d.saleId
+          && s.serial == null && p.receiptId == d.saleId && p.state == 'open'
+          && s.total == s.paid.cash+s.paid.card+s.paid.cliq+p.principal
+          && d.qty == s.qty && d.sku == s.sku && d.total == s.total && d.paid == paid
+          && sparkMoney(paid) && paid <= p.principal && d.cancelled == p.principal-paid
+          && d.refundDue == s.total-d.cancelled && sparkMoney(d.refundDue)
+          && d.condition in ['sellable','damaged'] && d.refundMethod in ['cash','card','cliq'];
+      }
+      function crPost(b,id,d) {
+        let i = get(opReturnIntent(b,d.approval)).data;
+        let s = get(sparkSale(b,id)).data;
+        return id == i.saleId && d.actor == request.auth.uid && d.actor == i.actor && opReturnApproved(b,d.approval,i) && crTerms(b,i)
+          && d == {'format':'return-spark-v1','actor':i.actor,'at':request.time,'saleId':id,'saleNumber':s.number,
+             'sku':i.sku,'qty':i.qty,'beforeQty':0,'serial':null,'costVersion':s.costVersion,'condition':i.condition,
+             'total':i.total,'paid':i.paid,'cancelled':i.cancelled,'refundDue':i.refundDue,'refundMethod':i.refundMethod,
+             'approval':d.approval,'approvedBy':get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/operationRequests/$(d.approval)).data.decidedBy}
+          && (d.condition == 'damaged' || (getAfter(crStock(b,d.sku)).data.lastCreditReturnId == id
+              && getAfter(crStock(b,d.sku)).data.updatedAt == request.time));
+      }
+      function crInventory(b,sku,o,n) {
+        let p = opReturnDoc(b,n.lastCreditReturnId);
+        let d = getAfter(p).data;
+        return !exists(p) && 'approval' in d && d.actor == request.auth.uid && d.at == request.time && d.saleId == n.lastCreditReturnId
+          && d.condition == 'sellable' && d.sku == sku && o.productId == sku
+          && n.qty == o.qty+d.qty && n.updatedAt == request.time && n.qty is int
+          && n.diff(o).affectedKeys().hasOnly(['qty','lastCreditReturnId','updatedAt']);
+      }
+      function crRefund(b,id,d) {
+        let r = get(opReturnDoc(b,id)).data;
+        return r.saleId == id && r.actor == request.auth.uid && 'approval' in r && r.refundDue > 0
+          && d == {'kind':'refund','sourceId':id,'actor':r.actor,'approvedBy':r.approvedBy,
+            'at':request.time,'amount':r.refundDue,'from':r.refundMethod,'to':'customer'};
+      }
+      function crReturnIntentNew(b,d) {
+        return d.keys().hasOnly(['saleId','qty','sku','total','paid','cancelled','refundDue','refundMethod','condition','reason','actor','at'])
+          && d.actor == request.auth.uid && d.at == request.time && note(d.reason)
+          && crTerms(b,d) && !exists(opReturnDoc(b,d.saleId));
+      }
       match /{branchId}/returnIntents/{id} {
         allow get, list: if opReturnReview(branchId) || (opReturnActor(branchId) && resource.data.actor == request.auth.uid);
-        allow create: if opReturnActor(branchId) && refId(id) && opReturnIntentShape(request.resource.data);
+        allow create: if opReturnActor(branchId) && refId(id) && (opReturnIntentShape(request.resource.data) || crReturnIntentNew(branchId,request.resource.data));
         allow update, delete: if false;
       }
       match /{branchId}/salesReceipts/{saleId}/returnBalances/{sku} {
@@ -1309,6 +1464,8 @@ service cloud.firestore {
         allow list, delete: if false;
       }
       match /{branchId}/approvedReturns/{id} {
+        allow create: if refId(request.resource.data.get('approval','')) && opReturnActor(branchId) && refId(id) && crPost(branchId,id,request.resource.data);
+        allow get: if opReturnReview(branchId);
         allow get: if opReturnActor(branchId) && (resource == null || resource.data.actor == request.auth.uid);
         allow create: if opReturnActor(branchId) && refId(id)
           && request.resource.data.keys().hasOnly(['format','actor','at','saleId','saleNumber','sku','qty','beforeQty','serial','costVersion','condition','total'])
@@ -1322,6 +1479,7 @@ service cloud.firestore {
         allow update, delete: if false;
       }
       match /{branchId}/inventory/{sku} {
+        allow update: if refId(request.resource.data.get('lastCreditReturnId','')) && signed() && crInventory(branchId,sku,resource.data,request.resource.data);
         allow update: if signed() && sparkRealBranch(branchId) && refId(request.resource.data.lastReturnId)
           && request.resource.data.updatedAt == request.time
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['qty','lastReturnId','updatedAt'])
@@ -1374,6 +1532,8 @@ service cloud.firestore {
         allow list,delete: if false;
       }
       match /{branchId}/settlementReceipts/{id} {
+        allow get: if opReturnActor(branchId) && get(opReturnDoc(branchId,id)).data.actor == request.auth.uid && 'approval' in get(opReturnDoc(branchId,id)).data;
+        allow create: if opReturnActor(branchId) && refId(id) && crRefund(branchId,id,request.resource.data);
         allow get, list: if settlementRead(branchId);
         allow create: if settlementWrite(branchId) && refId(id) && request.resource.data.kind != 'refund_mixed' && settlePost(branchId,id,request.resource.data);
         allow create: if settlementWrite(branchId) && refId(id) && request.resource.data.kind == 'refund_mixed' && mixedPost(branchId,id,request.resource.data);
@@ -2190,6 +2350,7 @@ service cloud.firestore {
         let receipt = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/salesReceipts/$(d.planId)).data;
         return receipt.format == 'spark-credit-v1' && receipt.creditId == d.planId && receipt.actor == plan.actor
           && receipt.total - receipt.paid.cash - receipt.paid.card - receipt.paid.cliq == plan.principal && plan.state == 'open' && plan.receiptId == d.planId && after.paid <= plan.principal
+          && !existsAfter(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/approvedReturns/$(d.planId))
           && after.lastPaymentId == id && after.at == request.time && (!('custom' in plan) || 'beforePaid' in d) && (!('beforePaid' in d) || (sparkMoney(d.beforePaid) && after.paid == d.beforePaid + d.amount));
       }
       match /{branchId}/installmentSchedules/{id} {
@@ -2644,7 +2805,10 @@ service cloud.firestore {
     match /erp/catchmobile/branches {
       function portalBoundCustomer(b,u) {
         let a = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/portalAccess/$(u)).data;
-        return owner() && activeBranch(b) && a.active == true && a.verifiedAt is timestamp
+        let m = me();
+        let branch = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)).data;
+        return signed() && m.active == true && m.role == 'owner' && b is string && b.matches('^[A-Za-z0-9_-]{1,40}$')
+          && branch.active == true && a.active == true && a.verifiedAt is timestamp
           && refId(a.customerRef)
           && get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/crmContacts/$(a.customerRef)).data.archived == false;
       }
@@ -2660,9 +2824,20 @@ service cloud.firestore {
           && plan.receiptId == id && plan.customerId == portalCustomerRef(b,u) && plan.state == 'open'
           && sparkMoney(paid) && paid <= plan.principal
           && sale.total == sale.paid.cash + sale.paid.card + sale.paid.cliq + plan.principal
-          && d == {'kind':'credit_invoice_summary','receiptId':id,'invoiceNo':sale.number,'issuedAt':sale.at,
-            'totalMills':sale.total,'paidMills':sale.paid.cash+sale.paid.card+sale.paid.cliq+paid,
-            'balanceMills':plan.principal-paid,'publishedAt':request.time};
+          && portalCreditState(b,id,d,sale,plan,paid);
+      }
+      function portalCreditState(b,id,d,s,p,paid) {
+        let rp = /databases/$(database)/documents/erp/catchmobile/branches/$(b)/approvedReturns/$(id);
+        let sp = /databases/$(database)/documents/erp/catchmobile/branches/$(b)/settlementReceipts/$(id);
+        let collected = s.paid.cash+s.paid.card+s.paid.cliq+paid;
+        let reversed = exists(rp);
+        return (!reversed && d == {'kind':'credit_invoice_summary','receiptId':id,'invoiceNo':s.number,'issuedAt':s.at,
+          'totalMills':s.total,'paidMills':collected,'balanceMills':p.principal-paid,'publishedAt':request.time})
+          || (reversed && get(rp).data.refundDue == collected && get(rp).data.cancelled == p.principal-paid
+            && d == {'kind':'credit_invoice_summary','receiptId':id,'invoiceNo':s.number,'issuedAt':s.at,
+              'totalMills':s.total,'paidMills':collected,'balanceMills':0,'reversed':true,'refundDueMills':collected,
+              'refundPaidMills':(exists(sp) && get(sp).data.kind == 'refund' && get(sp).data.sourceId == id && get(sp).data.amount == collected ? collected : 0),'publishedAt':request.time});
+
       }
       function portalRepairWarranty(b,u,id,d) {
         let i = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/repairIntakes/$(id)).data;

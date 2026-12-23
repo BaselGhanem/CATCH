@@ -1,5 +1,5 @@
 import {doc,collection,query,where,orderBy,limit,getDocFromServer,getDocsFromServer,runTransaction,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
-import {fils} from './cash-model.mjs?v=20261223-3';
+import {fils} from './cash-model.mjs?v=basket3';
 import {repairKey,remainingRepair,repairBalanceAfter,repairMethods} from './repair-finance-model.mjs?v=20261223-3';
 const $=id=>document.getElementById(id),el=(tag,txt)=>{const n=document.createElement(tag);n.textContent=txt;return n;};
 const money=n=>(n/1000).toFixed(3)+' JOD',methods={cash:'نقد',card:'بطاقة',cliq:'CliQ'},status={pending:'بانتظار الاعتماد',approved:'معتمد - لم يوثق القبض',rejected:'مرفوض',cancelled:'ملغى'};

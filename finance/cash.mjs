@@ -1,5 +1,5 @@
 import {doc,collection,query,where,orderBy,limit,getDocFromServer,getDocsFromServer,runTransaction,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
-import {fils,reconcile} from './cash-model.mjs?v=20261223-3';
+import {fils,reconcile} from './cash-model.mjs?v=basket3';
 const $=id=>document.getElementById(id), el=(tag,txt)=>{const e=document.createElement(tag);e.textContent=txt;return e;};
 const money=n=>new Intl.NumberFormat('en-JO',{minimumFractionDigits:3,maximumFractionDigits:3}).format(n/1000)+' JOD';
 const time=t=>t?.toDate?.().toLocaleString('en-GB',{timeZone:'Asia/Amman'})??'—';

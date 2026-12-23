@@ -1,7 +1,7 @@
-import {dayOf} from './model.mjs';
+import {dayOf} from './model.mjs?v=basket3';
 const valid=n=>Number.isSafeInteger(n)&&n>=0;
-const supported=['spark-v1','spark-v2','spark-credit-v1','spark-exchange-v1'];
-const lines=s=>s?.format==='spark-v2'?[s.a,s.b]:supported.includes(s?.format)?[s]:[];
+const supported=['spark-v1','spark-v2','spark-v3','spark-credit-v1','spark-exchange-v1'];
+const lines=s=>s?.format==='spark-v3'?[s.a,s.b,s.c]:s?.format==='spark-v2'?[s.a,s.b]:supported.includes(s?.format)?[s]:[];
 const good=l=>l&&typeof l.sku==='string'&&valid(l.qty)&&l.qty>0&&valid(l.unitPrice)&&valid(l.tax)&&valid(l.total)&&l.total===l.qty*l.unitPrice+l.tax;
 export function registeredTax(sales,returns,originals){
  const rows=[],issues=[];
