@@ -1,3 +1,4 @@
+import {issuedCashSummary} from '../pos/cash-customer-model.mjs';
 import {mountInlineMaster} from '../shared/inline-master.mjs?v=inline1';
 import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import qrcode from './vendor/qrcode.mjs';
@@ -89,12 +90,13 @@ async function getCustomerDocument(c,kind,id){
  if(!validReference(id))throw Error('المرجع غير صالح.');
  const binding=await activeBinding(c);if(!binding.verifiedAt?.toMillis)throw Error('لا يمكن نشر مستند لهذا الحساب قبل التحقق من الهوية.');
  const read=async k=>(await fs.getDocFromServer(doc(c,k,id))).data();
+ if(kind==='cash'){const [sale,link]=await Promise.all([read('salesReceipts'),read('saleCustomerLinks')]);return {section:'invoiceSummaries',data:issuedCashSummary(id,binding.customerRef,sale,link,fs.serverTimestamp())};}
  if(kind==='credit'){const [sale,plan,ledger,reversal,payout]=await Promise.all([read('salesReceipts'),read('installmentSchedules'),read('installmentBalances'),read('approvedReturns'),read('settlementReceipts')]);return {section:'invoiceSummaries',data:creditSummary(id,binding.customerRef,sale,plan,ledger??null,fs.serverTimestamp(),reversal??null,payout?.kind==='refund'&&payout.sourceId===id?payout:null)};}
  if(kind==='warranty'){const [intake,state,warranty]=await Promise.all([read('repairIntakes'),read('repairLifecycles'),read('repairServiceWarranties')]);return {section:'warrantyStatus',data:repairWarrantySummary(id,binding.customerRef,intake,state,warranty,(t,days)=>new fs.Timestamp(t.seconds+days*86400,t.nanoseconds),fs.serverTimestamp())};}
  throw Error('نوع المستند غير مدعوم.');
 }
 const documentBasis=d=>JSON.stringify(Object.entries(d).filter(([k])=>k!=='publishedAt').map(([k,v])=>[k,v?.toMillis?v.toMillis():v]));
-function documentText(d){return d.kind==='credit_invoice_summary'?'فاتورة '+d.invoiceNo+' | الاجمالي '+money(d.totalMills)+' | المدفوع '+money(d.paidMills)+' | المتبقي '+money(d.balanceMills)+(d.reversed?' | معكوسة | رد مستحق '+money(d.refundDueMills)+' | رد مدفوع '+money(d.refundPaidMills):''):d.productName+' | تنتهي '+dateText(d.expiresAt)+' | '+d.terms;}
+function documentText(d){return d.kind==='cash_invoice_issued_summary'?'فاتورة '+d.invoiceNo+' | مدفوعة عند الاصدار '+money(d.totalMills)+' (لا تشمل الردود اللاحقة)':d.kind==='credit_invoice_summary'?'فاتورة '+d.invoiceNo+' | الاجمالي '+money(d.totalMills)+' | المدفوع '+money(d.paidMills)+' | المتبقي '+money(d.balanceMills)+(d.reversed?' | معكوسة | رد مستحق '+money(d.refundDueMills)+' | رد مدفوع '+money(d.refundPaidMills):''):d.productName+' | تنتهي '+dateText(d.expiresAt)+' | '+d.terms;}
 const docForm=$('publish-document');
 docForm.oninput=()=>{inspectedDocument=null;$('document-preview').textContent='';};
 $('inspect-document').onclick=()=>{const c=ctx;if(c)work(c,async()=>{inspectedDocument=null;const kind=docForm.elements.kind.value,id=docForm.elements.reference.value.trim(),r=await getCustomerDocument(c,kind,id);if(!current(c))return;inspectedDocument={kind,id,basis:documentBasis(r.data)};$('document-preview').textContent=documentText(r.data);});};

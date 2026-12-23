@@ -2,7 +2,7 @@ import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase
 import {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import * as fs from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import {verifyStoreBranch} from '../single-branch.mjs?v=single1';
-import {captureLiveSnapshot,BACKUP_GROUPS,EXCLUSIONS} from './live-backup-source.mjs?v=live1';
+import {captureLiveSnapshot,BACKUP_GROUPS,EXCLUSIONS} from './live-backup-source.mjs?v=cashlink1';
 import {LIVE_FORMAT,LIVE_MAX_FILE_BYTES,sealLiveBackup,openLiveBackup,verifyLiveSnapshot} from './live-backup-model.mjs?v=live1';
 import {openBackup,MAX_BACKUP_FILE_BYTES,downloadBackup} from './backup.mjs';
 const app=initializeApp({apiKey:'AIzaSyAkLxyX9UOCk7AwwMdGiZ8ITiR_rKrFfmA',authDomain:'catch-262b5.firebaseapp.com',projectId:'catch-262b5',appId:'1:596446097181:web:d54fac69ddafa0d9273bf4'}),auth=getAuth(app),db=fs.getFirestore(app),google=new GoogleAuthProvider();

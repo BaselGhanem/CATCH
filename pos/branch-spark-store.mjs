@@ -5,7 +5,8 @@ const money=n=>Number.isSafeInteger(n)&&n>=0&&n<=1000000000;
 const deny=x=>{throw Object.assign(Error(x),{definite:true});};
 const totalTax=(line)=>Math.floor((line.qty*line.expectedPrice*line.expectedTaxBps+5000)/10000);
 export async function postSparkBranchSale(db,uid,draft){
- const {id,branch,lines,payments,pricing,pricingQuote=false}=draft??{};
+ const {id,branch,lines,payments,pricing,pricingQuote=false,customerId=null}=draft??{};
+ if(customerId!==null&&!safe(customerId))deny('مرجع العميل غير صالح.');
  if(!safe(id)||!safe(branch)||!Array.isArray(lines)||lines.length<1||lines.length>3)deny('هالنسخة بتسجل حتى ثلاثة اصناف.');
  const parsed=lines.map(l=>{
   const serial=l?.serials?.[0]??null;
@@ -29,9 +30,11 @@ export async function postSparkBranchSale(db,uid,draft){
     prior.some((row,i)=>!row||row.sku!==parsed[i].sku||row.qty!==parsed[i].qty||
       row.serial!==parsed[i].serial||row.unitPrice!==parsed[i].expectedPrice||row.tax!==totalTax(parsed[i]))||
     methods.some(k=>d.paid?.[k]!==paid[k]))deny('معرف الفاتورة مرتبط ببيانات مختلفة.');
+   if(customerId){const link=(await tx.get(at('saleCustomerLinks',id))).data();if(link?.customerId!==customerId||link.actor!==uid||link.receiptNo!==d.number||link.total!==d.total||!link.at?.isEqual?.(d.at))deny('مرجع الفاتورة مرتبط بعميل مختلف او لا يوجد ربط مؤكد.');}
    return {id,number:d.number,total:d.total};
   }
   const [c,...rows]=await Promise.all([tx.get(counter),...itemRefs.map(ref=>tx.get(ref)),...(device?[tx.get(device)]:[])]);
+  if(customerId){const customer=(await tx.get(at('crmContacts',customerId))).data();if(customer?.archived!==false)deny('العميل غير فعال. اختر عميلا فعالا او بيع نقدي دون عميل.');}
   const unit=device?rows.at(-1).data():null;
   if(device&&(unit?.productId!==deviceLine.sku||unit.status!=='متوفر'))deny('الرقم التسلسلي غير متاح.');
   const before=parsed.map((l,i)=>{
@@ -47,6 +50,7 @@ export async function postSparkBranchSale(db,uid,draft){
   if(!money(total)||methods.reduce((n,k)=>n+paid[k],0)!==total)deny('الدفعات لا تطابق اجمالي الفاتورة.');
   const timestamp=serverTimestamp(), items=three?{a:before[0].line,b:before[1].line,c:before[2].line,pricing}:bundled?{a:before[0].line,b:before[1].line,pricing}:before[0].line;
   tx.set(receipt,{format,...(three||pricingQuote?{pricingQuote,pricing}:{}),actor:uid,at:timestamp,number,paid,...items,total});
+  if(customerId)tx.set(at('saleCustomerLinks',id),{customerId,actor:uid,at:timestamp,receiptNo:number,total});
   tx.set(counter,{seq:number,lastId:id,at:timestamp});
   for(let i=0;i<before.length;i++)tx.update(itemRefs[i],{qty:before[i].qty-before[i].line.qty,lastSaleId:id,updatedAt:timestamp});
   if(device)tx.update(device,{status:'مباع',saleId:id,updatedAt:timestamp});

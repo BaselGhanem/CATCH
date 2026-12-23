@@ -4,10 +4,10 @@ import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase
 import {getAuth,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import * as fs from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import {dateKey,deriveSales,stock,repairs,saleLines,DAY} from './model.mjs?v=basket3';
-import {inventoryIntelligence,customerIntelligence,previousPeriod} from './stock-customer-model.mjs?v=verified2';
+import {inventoryIntelligence,customerIntelligence,previousPeriod} from './stock-customer-model.mjs?v=cashlink1';
 import {technicianIntelligence} from './technician-model.mjs?v=verified2';
 import {renderTechnicianDetail} from './technician-ui.mjs?v=verified2';
-import {renderInventoryDetail,renderCustomerDetail} from './stock-customer-ui.mjs?v=verified2';
+import {renderInventoryDetail,renderCustomerDetail} from './stock-customer-ui.mjs?v=cashlink1';
 const app=initializeApp({apiKey:'AIzaSyAkLxyX9UOCk7AwwMdGiZ8ITiR_rKrFfmA',authDomain:'catch-262b5.firebaseapp.com',projectId:'catch-262b5',appId:'1:596446097181:web:d54fac69ddafa0d9273bf4'}),auth=getAuth(app),db=fs.getFirestore(app);
 const $=id=>document.getElementById(id),root=['erp','catchmobile'],col=(...p)=>fs.collection(db,...root,...p),ref=(...p)=>fs.doc(db,...root,...p),ar=(a,b)=>locale==='ar'?a:b;
 let locale='ar',theme='light',gen=0,member=null,branches=[],loaded=null,stop=null,report=null;
@@ -64,9 +64,9 @@ async function readBranch(b,from,to,compare){
  if(missing.length>300){r.errors.push('Original invoice lookup limit');r.returns=null;r.exchangeReversals=null;}
  else for(let i=0;i<missing.length;i+=20)await Promise.all(missing.slice(i,i+20).map(async id=>{try{const d=await fs.getDocFromServer(ref('branches',b.id,'salesReceipts',id));if(d.exists())r.originals.set(id,docrow(d));}catch(e){r.errors.push('Original invoice unavailable');}}));
  if(customerAnalyticsAllowed()){
-  r.creditSchedules=await creditSchedules(r,sales,'Current CRM links');
+  r.creditSchedules=await creditSchedules(r,sales,'Current CRM links');const links=await optional(r,'saleCustomerLinks',true,when,'at');r.cashLinks=links&&all(links);
   r.customerQuotes=await customerQuotes(r,sales,'Current wholesale links');
-  if(compare){const prev=previousPeriod({from,to});r.priorSales=await optional(r,'salesReceipts',true,range(prev.from,prev.to),'at');r.priorCreditSchedules=await creditSchedules(r,r.priorSales,'Prior CRM links');r.priorCustomerQuotes=await customerQuotes(r,r.priorSales,'Prior wholesale links');}
+  if(compare){const prev=previousPeriod({from,to});r.priorSales=await optional(r,'salesReceipts',true,range(prev.from,prev.to),'at');r.priorCreditSchedules=await creditSchedules(r,r.priorSales,'Prior CRM links');const priorLinks=await optional(r,'saleCustomerLinks',true,range(prev.from,prev.to),'at');r.priorCashLinks=priorLinks&&all(priorLinks);r.priorCustomerQuotes=await customerQuotes(r,r.priorSales,'Prior wholesale links');}
  }
  return r;
 }

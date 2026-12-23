@@ -716,6 +716,35 @@ service cloud.firestore {
         allow delete: if false;
       }
     }
+    // Optional immutable cash-sale CRM link; ordinary receipt format remains unchanged.
+    match /erp/catchmobile/branches {
+      function cashLinkRead(b) {
+        let m = me();
+        return signed() && sparkRealBranch(b) && activeBranch(b) && m.active == true
+          && (m.role == 'owner' || (b in m.branchIds && m.permissions.hasAll(['branch.read','customer.read','sales.read'])));
+      }
+      function cashLinkPost(b,id,d) {
+        let m = me();
+        let p = sparkSale(b,id);
+        let s = getAfter(p).data;
+        let customer = getAfter(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/crmContacts/$(d.customerId)).data;
+        let q = /databases/$(database)/documents/erp/catchmobile/branches/$(b)/posPriceQuotes/$(id);
+        return signed() && sparkRealBranch(b) && sparkSaleMember(b,m)
+          && (m.role == 'owner' || 'customer.read' in m.permissions)
+          && refId(d.customerId) && customer.archived == false && !exists(p)
+          && s.format in ['spark-v1','spark-v2','spark-v3'] && s.actor == request.auth.uid && s.at == request.time
+          && (!exists(q) || get(q).data.kind != 'wholesale' || get(q).data.customerId == d.customerId)
+          && d == {'customerId':d.customerId,'actor':s.actor,'at':s.at,'receiptNo':s.number,'total':s.total};
+      }
+      match /{branchId}/saleCustomerLinks/{id} {
+        allow get: if cashLinkRead(branchId) || (signed() && sparkRealBranch(branchId) && sparkSaleMember(branchId,me())
+          && (me().role == 'owner' || 'customer.read' in me().permissions)
+          && (resource == null || resource.data.actor == request.auth.uid));
+        allow list: if cashLinkRead(branchId);
+        allow create: if refId(id) && cashLinkPost(branchId,id,request.resource.data);
+        allow update,delete: if false;
+      }
+    }
     // Local rule group: crmContacts
     match /erp/catchmobile/branches {
       function crmContact(d) {
@@ -1141,31 +1170,29 @@ service cloud.firestore {
           && sparkInventoryLink(branchId,sku,resource.data,request.resource.data);
       }
       match /{branchId}/salesReceipts/{id} {
-        allow create: if request.resource.data.format == 'spark-v3' && signed() && sparkRealBranch(branchId) && refId(id)
-          && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time
-          && request.resource.data.number is int && request.resource.data.number > 0
-          && sparkMoney(request.resource.data.total) && sparkPaid(request.resource.data)
-          && sparkThreeReceipt(branchId,id,request.resource.data);
-        allow create: if signed() && sparkRealBranch(branchId) && refId(id)
-          && request.resource.data.get('pricingQuote',false) == true
-          && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time
-          && request.resource.data.number is int && request.resource.data.number > 0
-          && sparkMoney(request.resource.data.total) && sparkQuotedShape(request.resource.data)
-          && sparkPaid(request.resource.data) && sparkQuotedReceiptAllowed(branchId,id,request.resource.data);
-        allow get: if signed() && sparkRealBranch(branchId)
-          && (resource == null || resource.data.actor == request.auth.uid) && sparkSaleMember(branchId,me());
-        allow create: if signed() && sparkRealBranch(branchId) && refId(id)
+        allow create: if request.resource.data.format == 'spark-v1' && signed() && sparkRealBranch(branchId) && refId(id)
           && request.resource.data.keys().hasOnly(['format','actor','at','sku','qty','serial','costVersion','number','unitPrice','tax','total','paid'])
-          && request.resource.data.format == 'spark-v1' && request.resource.data.actor == request.auth.uid
+          && request.resource.data.actor == request.auth.uid
           && request.resource.data.at == request.time && refId(request.resource.data.sku) && refId(request.resource.data.costVersion)
           && request.resource.data.qty is int && request.resource.data.qty >= 1 && request.resource.data.qty <= 999
           && request.resource.data.number is int && request.resource.data.number >= 1
           && sparkMoney(request.resource.data.unitPrice) && sparkMoney(request.resource.data.tax)
           && sparkMoney(request.resource.data.total) && request.resource.data.total > 0
           && sparkPaid(request.resource.data) && sparkSaleAllowed(branchId,id,request.resource.data);
-        allow create: if signed() && sparkRealBranch(branchId) && refId(id)
+        allow create: if request.resource.data.format == 'spark-v3' && signed() && sparkRealBranch(branchId) && refId(id)
+          && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time
+          && request.resource.data.number is int && request.resource.data.number > 0
+          && sparkMoney(request.resource.data.total) && sparkPaid(request.resource.data)
+          && sparkThreeReceipt(branchId,id,request.resource.data);
+        allow create: if request.resource.data.get('pricingQuote',false) == true && signed() && sparkRealBranch(branchId) && refId(id)
+          && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time
+          && request.resource.data.number is int && request.resource.data.number > 0
+          && sparkMoney(request.resource.data.total) && sparkQuotedShape(request.resource.data)
+          && sparkPaid(request.resource.data) && sparkQuotedReceiptAllowed(branchId,id,request.resource.data);
+        allow get: if signed() && sparkRealBranch(branchId)
+          && (resource == null || resource.data.actor == request.auth.uid) && sparkSaleMember(branchId,me());
+        allow create: if request.resource.data.format == 'spark-v2' && signed() && sparkRealBranch(branchId) && refId(id)
           && request.resource.data.keys().hasOnly(['format','actor','at','pricing','number','a','b','total','paid'])
-          && request.resource.data.format == 'spark-v2'
           && request.resource.data.actor == request.auth.uid && request.resource.data.at == request.time
           && request.resource.data.number is int && request.resource.data.number > 0
           && sparkBundleLine(request.resource.data.a) && sparkBundleLine(request.resource.data.b)
@@ -3209,6 +3236,15 @@ service cloud.firestore {
       function portalCustomerRef(b,u) {
         return get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/portalAccess/$(u)).data.customerRef;
       }
+      function portalCashSummary(b,u,id,d) {
+        let s = get(sparkSale(b,id)).data;
+        let l = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/saleCustomerLinks/$(id)).data;
+        return refId(id) && s.format in ['spark-v1','spark-v2','spark-v3']
+          && l.customerId == portalCustomerRef(b,u) && l.actor == s.actor && l.at == s.at
+          && l.receiptNo == s.number && l.total == s.total && s.paid.cash+s.paid.card+s.paid.cliq == s.total
+          && d == {'kind':'cash_invoice_issued_summary','receiptId':id,'invoiceNo':s.number,'issuedAt':s.at,
+            'totalMills':s.total,'paidMills':s.total,'balanceMills':0,'publishedAt':request.time};
+      }
       function portalCreditSummary(b,u,id,d) {
         let sale = get(sparkSale(b,id)).data;
         let plan = get(/databases/$(database)/documents/erp/catchmobile/branches/$(b)/installmentSchedules/$(id)).data;
@@ -3267,7 +3303,7 @@ service cloud.firestore {
       }
       match /{b}/portalUsers/{u}/invoiceSummaries/{id} {
         allow get: if portalBoundCustomer(b,u);
-        allow create,update: if portalBoundCustomer(b,u) && portalCreditSummary(b,u,id,request.resource.data);
+        allow create,update: if portalBoundCustomer(b,u) && (request.resource.data.kind == 'cash_invoice_issued_summary' ? portalCashSummary(b,u,id,request.resource.data) : portalCreditSummary(b,u,id,request.resource.data));
       }
       match /{b}/portalUsers/{u}/warrantyStatus/{id} {
         allow get: if portalBoundCustomer(b,u);

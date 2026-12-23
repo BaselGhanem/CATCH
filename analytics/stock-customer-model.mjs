@@ -1,3 +1,4 @@
+import {cashFormats,exactCashCustomerLink} from '../pos/cash-customer-model.mjs';
 import {validatedExchangeReversal} from '../finance/exchange-reversal-model.mjs';
 // Read-only operational intelligence. All quantity and customer claims are scoped to verified posted sources.
 import {dateKey,deriveSales,saleLines,DAY} from './model.mjs?v=basket3';
@@ -133,14 +134,16 @@ function linkedWholesale(s,q){
  const terms=[q.a,q.b,q.c].filter(Boolean);
  return terms.length===lines.length&&lines.every(l=>terms.some(t=>t.sku===l.sku&&t.qty===l.qty&&t.serial===l.serial&&t.unitPrice===l.unitPrice));
 }
-function customersFor(b,sales,schedules,quotes,opts){
- const counts=new Map(),seen=new Set();let verifiedInvoices=0,allInvoices=0,creditInvoices=0,complete=Array.isArray(sales);
+function customersFor(b,sales,schedules,quotes,opts,cashLinks){
+ const counts=new Map(),seen=new Set();let verifiedInvoices=0,allInvoices=0,creditInvoices=0,complete=Array.isArray(sales)&&cashLinks!==null;
  for(const s of sales??[]){
   const k=dateKey(s.at);
   if(!k||k<opts.from||k>opts.to||!good(s.id)||seen.has(s.id)||!saleLines(s)){complete=false;continue;}
   seen.add(s.id);allInvoices++;
-  // Ordinary cash and exchange invoices do not record immutable CRM identity. Never infer
-  // a customer from the employee, payment card, product, phone, or similar-looking IDs.
+  if(cashFormats.includes(s.format)&&cashLinks?.has(s.id)){const l=cashLinks.get(s.id);if(!exactCashCustomerLink(s,l)){complete=false;continue;}
+   const q=quotes?.get(s.id);if(q?.kind==='wholesale'&&(!linkedWholesale(s,q)||q.customerId!==l.customerId)){complete=false;continue;}
+   verifiedInvoices++;const customer=JSON.stringify([b.id,l.customerId]);counts.set(customer,(counts.get(customer)??0)+1);continue;}
+  // Existing verified wholesale approval is retained for historical sales with no explicit link.
   if(s.format!=='spark-credit-v1'){
    if(quotes!==undefined&&s.pricingQuote===true){
     const q=quotes?.get(s.id);
@@ -157,6 +160,7 @@ function customersFor(b,sales,schedules,quotes,opts){
   verifiedInvoices++;const customer=JSON.stringify([b.id,p.customerId]);
   counts.set(customer,(counts.get(customer)??0)+1);
  }
+ if(cashLinks&&[...cashLinks.keys()].some(id=>!seen.has(id)))complete=false;
  return {complete,allInvoices,creditInvoices,verifiedInvoices,counts};
 }
 function aggregateCustomer(rows,previous){
@@ -172,7 +176,7 @@ function aggregateCustomer(rows,previous){
   unique,repeat,repeatRate:unique>0?repeat/unique:null,priorCustomers,retained,retentionRate:priorCustomers>0&&retained!=null?retained/priorCustomers:null};
 }
 export function customerIntelligence(branches,opts,{compare=false,previous=previousPeriod(opts)}={}){
- const rows=branches.map(b=>({branch:b.name,id:b.id,current:customersFor(b,b.sales,b.creditSchedules,b.customerQuotes,opts),prior:compare?customersFor(b,b.priorSales,b.priorCreditSchedules,b.priorCustomerQuotes,previous):null}));
+ const rows=branches.map(b=>({branch:b.name,id:b.id,current:customersFor(b,b.sales,b.creditSchedules,b.customerQuotes,opts,b.cashLinks),prior:compare?customersFor(b,b.priorSales,b.priorCreditSchedules,b.priorCustomerQuotes,previous,b.priorCashLinks):null}));
  const summarize=x=>aggregateCustomer(x,compare);
  return {...summarize(rows),rows:rows.map(x=>({branch:x.branch,...summarize([x])})),previous:compare?previous:null,includesWholesale:branches.every(b=>b.customerQuotes!==undefined)};
 }
