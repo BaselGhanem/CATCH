@@ -1,4 +1,3 @@
-import {issuedCashSummary} from '../pos/cash-customer-model.mjs';
 import {mountInlineMaster} from '../shared/inline-master.mjs?v=inline1';
 import {SINGLE_BRANCH_MODE,STORE_BRANCH_ID,visibleStoreRows,bindStoreField,verifyStoreBranch,storeRoleLabel} from '../single-branch.mjs?v=single1';
 import qrcode from './vendor/qrcode.mjs';
@@ -6,7 +5,8 @@ import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase
 import {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import * as fs from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import {validBranch,validReference,kinds,states} from './model.mjs';
-import {creditSummary,repairWarrantySummary,appointmentSummary} from './projections.mjs?v=booking1';
+import {appointmentSummary} from './projections.mjs?v=booking1';
+import {SOURCE_QUERIES,PAGE_SIZE,verifyBinding,documentBasis,buildCustomerDocument,inspectCandidates,reconcileDocument} from './document-sync.mjs?v=portalsync1';
 const app=initializeApp({apiKey:'AIzaSyAkLxyX9UOCk7AwwMdGiZ8ITiR_rKrFfmA',authDomain:'catch-262b5.firebaseapp.com',projectId:'catch-262b5',appId:'1:596446097181:web:d54fac69ddafa0d9273bf4'});
 const auth=getAuth(app),db=fs.getFirestore(app),provider=new GoogleAuthProvider();
 provider.setCustomParameters({prompt:'select_account'});
@@ -16,10 +16,10 @@ const base=c=>['erp','catchmobile','branches',c.branch];
 const doc=(c,k,id)=>fs.doc(db,...base(c),k,id);
 const projection=(c,k,id)=>fs.doc(db,...base(c),'portalUsers',c.uid,k,id);
 const access=c=>doc(c,'portalAccess',c.uid);
-let ctx=null,epoch=0,ownerUid=null,busy=false,verifiedContact=null,inspected=null,inspectedDocument=null;
+let ctx=null,epoch=0,ownerUid=null,busy=false,verifiedContact=null,inspected=null,inspectedDocument=null,syncPage=null;
 const master=mountInlineMaster({db,field:$('bind').elements.customerRef,kind:'customer',context:()=>ctx&&ownerUid?{uid:ownerUid,branch:ctx.branch,member:{active:true,role:'owner'}}:null,isBusy:()=>busy,onSelect:()=>{$('bind').elements.customerRef.dispatchEvent(new Event('input'));}});
  const current=c=>ctx===c&&auth.currentUser?.uid===ownerUid&&c.epoch===epoch;
-function wipe(){ctx=null;master.refresh();epoch++;verifiedContact=null;inspected=null;inspectedDocument=null;$('publish-document').reset();$('document-preview').textContent='';$('workspace').hidden=true;$('requests').replaceChildren();$('bind').reset();$('publish').reset();$('contact').textContent='';$('state').textContent='';$('qr-area').hidden=true;$('qr-code').replaceChildren();}
+function wipe(){clearSync();ctx=null;master.refresh();epoch++;verifiedContact=null;inspected=null;inspectedDocument=null;$('publish-document').reset();$('document-preview').textContent='';$('workspace').hidden=true;$('requests').replaceChildren();$('bind').reset();$('publish').reset();$('contact').textContent='';$('state').textContent='';$('qr-area').hidden=true;$('qr-code').replaceChildren();}
 async function work(c,fn){
  if(busy||!current(c))return;busy=true;
  try{await fn();}catch(e){if(current(c))status(e?.code==='permission-denied'?'الصلاحية غير متاحة. تحقق من الحساب والقواعد والفرع.':e?.message||'تعذر اتمام العملية.');}finally{busy=false;}
@@ -31,7 +31,7 @@ async function contact(c,id){
 }
 async function activeBinding(c){const r=await fs.getDocFromServer(access(c));if(r.data()?.active!==true)throw Error('حساب العميل غير معتمد.');const d=r.data();await contact(c,d.customerRef);return d;}
 async function load(c){
- const a=await fs.getDocFromServer(access(c));if(!current(c))return;
+ clearSync();const a=await fs.getDocFromServer(access(c));if(!current(c))return;
  const d=a.data();$('selected').textContent='الفرع: '+c.branch+' / العميل: '+c.uid;
  $('bind').hidden=a.exists();$('active-tools').hidden=d?.active!==true;$('request-panel').hidden=true;$('status-panel').hidden=true;$('documents-panel').hidden=true;$('requests').replaceChildren();
  $('workspace').hidden=false;
@@ -86,21 +86,86 @@ $('publish').elements.intakeId.oninput=()=>{inspected=null;$('state').textConten
 $('publish').onsubmit=e=>{e.preventDefault();const c=ctx;if(c)work(c,async()=>{const id=e.currentTarget.elements.intakeId.value.trim();if(!inspected||inspected.id!==id)throw Error('اعرض الحالة المحفوظة قبل النشر.');const d=await getState(c,id);if(!current(c))return;if(d.version!==inspected.version)throw Error('تغيرت حالة الصيانة. اعرضها مرة اخرى.');await fs.setDoc(projection(c,'repairStatus',id),{kind:'repair_status',intakeId:id,status:d.state,version:d.version,updatedAt:d.updatedAt,publishedAt:fs.serverTimestamp()});if(current(c))status('تم نشر حالة الصيانة لحساب العميل.');});};
 const dateText=t=>t?.toDate?new Intl.DateTimeFormat('ar-JO',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Amman'}).format(t.toDate()):'غير متاح';
 const money=n=>(n/1000).toFixed(3)+' د.ا.';
-async function getCustomerDocument(c,kind,id){
- if(!validReference(id))throw Error('المرجع غير صالح.');
- const binding=await activeBinding(c);if(!binding.verifiedAt?.toMillis)throw Error('لا يمكن نشر مستند لهذا الحساب قبل التحقق من الهوية.');
- const read=async k=>(await fs.getDocFromServer(doc(c,k,id))).data();
- if(kind==='cash'){const [sale,link]=await Promise.all([read('salesReceipts'),read('saleCustomerLinks')]);return {section:'invoiceSummaries',data:issuedCashSummary(id,binding.customerRef,sale,link,fs.serverTimestamp())};}
- if(kind==='credit'){const [sale,plan,ledger,reversal,payout]=await Promise.all([read('salesReceipts'),read('installmentSchedules'),read('installmentBalances'),read('approvedReturns'),read('settlementReceipts')]);return {section:'invoiceSummaries',data:creditSummary(id,binding.customerRef,sale,plan,ledger??null,fs.serverTimestamp(),reversal??null,payout?.kind==='refund'&&payout.sourceId===id?payout:null)};}
- if(kind==='warranty'){const [intake,state,warranty]=await Promise.all([read('repairIntakes'),read('repairLifecycles'),read('repairServiceWarranties')]);return {section:'warrantyStatus',data:repairWarrantySummary(id,binding.customerRef,intake,state,warranty,(t,days)=>new fs.Timestamp(t.seconds+days*86400,t.nanoseconds),fs.serverTimestamp())};}
- throw Error('نوع المستند غير مدعوم.');
+const stampExpiry=(t,days)=>new fs.Timestamp(t.seconds+days*86400,t.nanoseconds);
+function ensureCurrent(c){if(!current(c))throw Error('تغير حساب العميل او انتهت الجلسة.');}
+async function verifiedCustomer(c){
+ const d=(await fs.getDocFromServer(access(c))).data();ensureCurrent(c);if(d?.active!==true||!validReference(d.customerRef))throw Error('حساب العميل غير معتمد.');return verifyBinding(d,await contact(c,d.customerRef));
 }
-const documentBasis=d=>JSON.stringify(Object.entries(d).filter(([k])=>k!=='publishedAt').map(([k,v])=>[k,v?.toMillis?v.toMillis():v]));
+async function getCustomerDocument(c,kind,id){
+ const customerRef=await verifiedCustomer(c),read=async(k,key)=>(await fs.getDocFromServer(doc(c,k,key))).data();
+ const r=await buildCustomerDocument(kind,id,customerRef,read,stampExpiry,fs.serverTimestamp());ensureCurrent(c);
+ if(!r)throw Error('لم تسلم الصيانة او لم تصدر كفالة لهذا العميل.');
+ return r;
+}
+async function syncOne(c,kind,id,customerRef,basis,allowNew){
+ ensureCurrent(c);
+ return fs.runTransaction(db,async tx=>{
+  ensureCurrent(c);
+  const read=async(k,key)=>(await tx.get(doc(c,k,key))).data(),readProjection=async(k,key)=>(await tx.get(projection(c,k,key))).data();
+  const result=await reconcileDocument({kind,id,customerRef,readBinding:async()=>(await tx.get(access(c))).data(),readContact:async key=>read('crmContacts',key),read,readProjection,
+   write:async(k,key,data)=>{ensureCurrent(c);tx.set(projection(c,k,key),data);},timestamp:stampExpiry,publishedAt:fs.serverTimestamp(),expectedBasis:basis,allowNew});
+  ensureCurrent(c);return result;
+ });
+}
 function documentText(d){return d.kind==='cash_invoice_issued_summary'?'فاتورة '+d.invoiceNo+' | مدفوعة عند الاصدار '+money(d.totalMills)+' (لا تشمل الردود اللاحقة)':d.kind==='credit_invoice_summary'?'فاتورة '+d.invoiceNo+' | الاجمالي '+money(d.totalMills)+' | المدفوع '+money(d.paidMills)+' | المتبقي '+money(d.balanceMills)+(d.reversed?' | معكوسة | رد مستحق '+money(d.refundDueMills)+' | رد مدفوع '+money(d.refundPaidMills):''):d.productName+' | تنتهي '+dateText(d.expiresAt)+' | '+d.terms;}
 const docForm=$('publish-document');
 docForm.oninput=()=>{inspectedDocument=null;$('document-preview').textContent='';};
 $('inspect-document').onclick=()=>{const c=ctx;if(c)work(c,async()=>{inspectedDocument=null;const kind=docForm.elements.kind.value,id=docForm.elements.reference.value.trim(),r=await getCustomerDocument(c,kind,id);if(!current(c))return;inspectedDocument={kind,id,basis:documentBasis(r.data)};$('document-preview').textContent=documentText(r.data);});};
-docForm.onsubmit=e=>{e.preventDefault();const c=ctx;if(c)work(c,async()=>{const kind=docForm.elements.kind.value,id=docForm.elements.reference.value.trim();if(!inspectedDocument||inspectedDocument.kind!==kind||inspectedDocument.id!==id)throw Error('اعرض المستند الفعلي قبل النشر.');const r=await getCustomerDocument(c,kind,id);if(!current(c))return;if(documentBasis(r.data)!==inspectedDocument.basis)throw Error('تغير المصدر بعد العرض. اعرض المستند مجددا.');await fs.setDoc(projection(c,r.section,id),r.data);if(current(c))status('تم نشر المستند لهذا الحساب فقط.');});};
+docForm.onsubmit=e=>{e.preventDefault();const c=ctx;if(c)work(c,async()=>{const kind=docForm.elements.kind.value,id=docForm.elements.reference.value.trim();if(!inspectedDocument||inspectedDocument.kind!==kind||inspectedDocument.id!==id)throw Error('اعرض المستند الفعلي قبل النشر.');const r=await getCustomerDocument(c,kind,id);if(!current(c))return;if(documentBasis(r.data)!==inspectedDocument.basis)throw Error('تغير المصدر بعد العرض. اعرض المستند مجددا.');const customerRef=await verifiedCustomer(c),out=await syncOne(c,kind,id,customerRef,inspectedDocument.basis,true);if(current(c))status(out==='current'?'المستند المنشور مطابق للمصدر.':out==='published'||out==='updated'?'تم نشر المستند لهذا الحساب فقط.':out==='conflict'?'تعارض في المستند المنشور؛ لم يتم استبداله.':'تغير المصدر؛ اعرضه مجددا.');});};
+const syncStates={new:'غير منشور',refresh:'يحتاج تحديث',current:'مطابق للمصدر',conflict:'تعارض - لن يستبدل',ineligible:'غير مؤهل',unavailable:'تعذر الفحص',published:'تم النشر',updated:'تم التحديث',changed:'تغير بعد الفحص', 'not-published':'لم ينشر'};
+function clearSync(){
+ syncPage=null;
+ for(const x of ['sync-result','sync-rows'])$(x)?.replaceChildren();
+ for(const x of ['sync-next','sync-refresh','sync-publish'])if($(x))$(x).hidden=true;
+}
+function renderSync(page){
+ const root=$('sync-rows');root.replaceChildren();
+ $('sync-result').textContent='تم فحص '+page.rows.length+' مرجع من هذه الدفعة.'+(page.next?' توجد دفعة تالية.':' لا توجد نتائج اضافية في هذا الفحص.');
+ for(const row of page.rows){
+  const card=el('article',undefined,'record');
+  card.append(el('strong',syncStates[row.status]??row.status),el('small','المرجع: '+row.id));
+  if(row.fresh)card.append(el('p',documentText(row.fresh)));
+  if(row.old?.publishedAt)card.append(el('small','اخر نشر: '+dateText(row.old.publishedAt)));
+  if(row.old&&row.status==='refresh')card.append(el('p','الملخص السابق: '+documentText(row.old)));
+  if(row.detail)card.append(el('p',row.detail));root.append(card);
+ }
+ $('sync-next').hidden=!page.next;
+ $('sync-refresh').hidden=!page.rows.some(r=>r.status==='refresh');
+ $('sync-publish').hidden=!page.rows.some(r=>['new','refresh'].includes(r.status));
+ if(!page.rows.length)root.append(el('p','لا توجد مستندات مطابقة في هذا المصدر.'));
+}
+async function scanSync(c,next=false){
+ const kind=$('sync-kind').value,prior=syncPage,q=SOURCE_QUERIES[kind];if(!q)throw Error('نوع المستند غير صالح.');
+ if(next&&(!prior||prior.kind!==kind||!prior.next))return;
+ const customerRef=await verifiedCustomer(c);if(next&&prior.customerRef!==customerRef)throw Error('تغير ربط العميل.');
+ const start=next?prior.cursor:null;
+ clearSync();$('sync-result').textContent='جاري قراءة المستندات المطابقة فقط...';
+ const query=fs.query(fs.collection(db,...base(c),q.collection),fs.where(q.field,'==',customerRef),fs.orderBy(fs.documentId()),...(start?[fs.startAfter(start)]:[]),fs.limit(PAGE_SIZE+1));
+ const snap=await fs.getDocsFromServer(query);ensureCurrent(c);if($('sync-kind').value!==kind)throw Error('تغير نوع الفحص. اعد الفحص.');
+ const docs=snap.docs.slice(0,PAGE_SIZE),read=async(k,key)=>(await fs.getDocFromServer(doc(c,k,key))).data(),readProjection=async(k,key)=>(await fs.getDocFromServer(projection(c,k,key))).data();
+ const rows=await inspectCandidates({kind,customerRef,candidates:docs.map(d=>({id:d.id,data:d.data()})),read,readProjection,timestamp:stampExpiry,publishedAt:fs.serverTimestamp(),checkCurrent:()=>ensureCurrent(c)});
+ ensureCurrent(c);if($('sync-kind').value!==kind)throw Error('تغير نوع الفحص. اعد الفحص.');syncPage={kind,customerRef,rows,next:snap.size>PAGE_SIZE,cursor:docs.at(-1)??null};renderSync(syncPage);
+}
+async function publishSync(c,allowNew){
+ const page=syncPage;if(!page)return;
+ const candidates=page.rows.filter(r=>r.status==='refresh'||(allowNew&&r.status==='new'));
+ if(!candidates.length)return;
+ if(!confirm('نشر او تحديث '+candidates.length+' مستند مطابق من هذه الدفعة لهذا العميل فقط؟ لا يتم ارسال رسائل.'))return;
+ const customerRef=await verifiedCustomer(c);if(customerRef!==page.customerRef)throw Error('تغير ربط العميل.');
+ let done=0;
+ for(const row of candidates){
+  ensureCurrent(c);if(syncPage!==page||$('sync-kind').value!==page.kind)throw Error('تغير نطاق المزامنة؛ راجع النتائج قبل اعادة التشغيل.');
+  try{row.status=await syncOne(c,page.kind,row.id,customerRef,row.basis,allowNew);}
+  catch(e){row.status='unavailable';row.detail=e?.code==='permission-denied'?'رفضت قواعد Firebase النشر.':'تعذر التحقق او تغير المصدر.';}
+  if(['updated','published'].includes(row.status))done++;
+ }
+ ensureCurrent(c);if(syncPage!==page)return;renderSync(page);status('تم نشر او تحديث '+done+' مستند من '+candidates.length+'. راجع حالة كل مرجع. المستند غير المطابق لم يستبدل.');
+}
+$('sync-kind').onchange=clearSync;
+$('sync-scan').onclick=()=>{if(ctx)work(ctx,()=>scanSync(ctx));};
+$('sync-next').onclick=()=>{if(ctx)work(ctx,()=>scanSync(ctx,true));};
+$('sync-refresh').onclick=()=>{if(ctx)work(ctx,()=>publishSync(ctx,false));};
+$('sync-publish').onclick=()=>{if(ctx)work(ctx,()=>publishSync(ctx,true));};
 $('login').onclick=()=>signInWithPopup(auth,provider).catch(()=>status('تعذر الدخول.'));
 $('logout').onclick=()=>{wipe();ownerUid=null;$('lookup-panel').hidden=true;signOut(auth).catch(()=>status('تعذر الخروج.'));};
 onAuthStateChanged(auth,async u=>{wipe();ownerUid=null;$('lookup-panel').hidden=true;$('login').hidden=!!u;$('logout').hidden=!u;const g=epoch;if(!u){status('ادخل بحساب المالك.');return;}try{const m=await fs.getDocFromServer(fs.doc(db,'members',u.uid));if(g!==epoch)return;if(m.data()?.active!==true||m.data()?.role!=='owner')throw Error('غير مصرح.');if(SINGLE_BRANCH_MODE){const b=await verifyStoreBranch(db,fs.doc,fs.getDocFromServer,m.data());if(g!==epoch)return;bindStoreField($('lookup').elements.branch,b);}ownerUid=u.uid;$('lookup-panel').hidden=false;status('اختر حساب العميل.');}catch{if(g===epoch)status('هذه العملية متاحة للمالك المعتمد فقط.');}});
