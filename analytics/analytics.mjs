@@ -138,8 +138,15 @@ function render(){
  $('profitability-panel').hidden=!profitability;if(profitability)renderProfitability(profitability,{ar,num,money,absent,opts,locale});
  const tech=technicianAnalyticsAllowed()?technicianIntelligence(loaded.data,opts):null;
  $('technician-insight-panel').hidden=!tech;if(tech)renderTechnicianDetail(tech,{ar,num,absent,opts,locale,names:loaded.names});
- card(ar('صافي الفواتير','Net invoiced'),fmt(sv(s.net),money),ar('شامل الضريبة بعد المرتجعات','Tax inclusive, less posted returns'));
- card(ar('الفواتير','Invoices'),fmt(sv(s.invoices)),ar('عدد الفواتير المميزة','Distinct invoices'));
+ if(archivedStoreState){
+  const historicalId=opts.sku?(archivedStoreState.products??[]).find(p=>String(p.sku??'').trim().toUpperCase()===opts.sku)?.id??'__not_in_archive__':'';
+  const previous=opts.actor?null:currentStoreReport(archivedStoreState,{from:opts.from,to:opts.to,sku:historicalId,category:opts.category});
+  const valid=s.valid&&previous?.valid;
+  card(ar('صافي الفواتير مع السجل التاريخي','Recorded net invoices including history'),fmt(valid?s.net+previous.total.net:null,money),ar('القيمة المسجلة قبل وبعد النقل؛ الضريبة غير مفصولة في الفواتير السابقة','Recorded before and after cutover; prior invoice tax not separately recorded'));
+  card(ar('عدد الفواتير مع التاريخ','Invoices including history'),fmt(valid?s.invoices+previous.invoices:null),ar('تحتسب كل فاتورة مرة واحدة. فلتر الموظف لا يطبق على التاريخ غير المنسوب','Each invoice once. Actor filter cannot be applied to unattributed history'));
+ }
+ card(archivedStoreState?ar('صافي الفواتير بعد التفعيل','Post-cutover net invoiced'):ar('صافي الفواتير','Net invoiced'),fmt(sv(s.net),money),ar('شامل الضريبة بعد المرتجعات','Tax inclusive, less posted returns'));
+ card(archivedStoreState?ar('الفواتير بعد التفعيل','Post-cutover invoices'):ar('الفواتير','Invoices'),fmt(sv(s.invoices)),ar('عدد الفواتير المميزة','Distinct invoices'));
  card(ar('الوحدات الصافية','Net units'),fmt(sv(s.units)),ar('المبيع ناقص المرتجع','Sold less returned'));
  card(ar('متوسط البيع','Average invoice'),fmt(sv(s.avg),money),ar('اجمالي الاسطر المباعة قبل المرتجع / الفواتير','Selected sales before returns / invoices'));
  if(grants('profit.read')&&grants('cost.read')){card(ar('هامش المبيعات قبل المرتجع','Pre-return sales margin'),fmt(sv(s.grossMargin),x=>num(x*100)+'%'),ar('دون الضريبة؛ لا يشمل المصروفات او المرتجع','Ex-tax; no expenses or returns'));card(ar('قيمة المخزون','Inventory at cost'),fmt(valuation?.value,money),ar('تكلفة مسجلة حسب فلتر الصنف والفئة؛ لا تشمل الشحن غير المرسمل','Recorded cost for selected SKU/category; excludes uncapitalized freight'));}
