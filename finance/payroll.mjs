@@ -1,3 +1,4 @@
+import {approvedPayrollSummary} from './payroll-report-model.mjs?v=accountreport1';
 import {eligibleRepairEvidence,repairIncentiveBasis} from './repair-incentive-model.mjs';
 import {doc,collection,query,where,limit,getDocFromServer,getDocsFromServer,runTransaction,serverTimestamp,Timestamp,setDoc} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import {payrollMath,salesCommissionBasis,validMonth} from './payroll-model.mjs?v=basket3';
@@ -14,8 +15,23 @@ export function bindPayroll({db,identity,can,run,notify}){
  let rev=0,staff=[],profile=null,drafts=[];
  const ctx=()=>({...identity(),rev}),valid=t=>JSON.stringify(t)===JSON.stringify(ctx()),allowed=()=>can('payroll.view'),owner=()=>can('payroll.owner');
  const month=$('payMonth'),staffSelect=$('payEmployee');
+ const summaryBox=el('section',''),summaryBtn=el('button','كشف محاسبي للرواتب المعتمدة'),summaryExport=el('button','Excel الكشف المحاسبي'),summaryContent=el('div','');summaryBtn.type=summaryExport.type='button';summaryExport.disabled=true;summaryBox.className='finance-card';summaryBox.append(summaryBtn,summaryExport,summaryContent);$('payrollList').before(summaryBox);
+ let summary=null;
+ function clearSummary(){summary=null;summaryExport.disabled=true;summaryContent.replaceChildren();}
+ const labelsSummary={base:'الاساسي',commission:'العمولات',allowance:'الاضافات',gross:'الاجمالي',deduction:'خصومات اخرى',social:'ضمان مقتطع من الموظف',tax:'ضريبة مقتطعة',net:'الصافي المعتمد',paid:'صافي مدفوع فعليا',outstanding:'صافي غير مدفوع'};
+ summaryBtn.onclick=()=>run(async()=>{const t=ctx(),m=month.value;clearSummary();check(allowed()&&validMonth(m),'حدد الشهر');await load();if(!valid(t)||month.value!==m)return;
+  const approved=drafts.filter(d=>d.status==='approved'),locks=new Map();
+  for(let i=0;i<approved.length;i+=12){await Promise.all(approved.slice(i,i+12).map(async d=>{try{const x=await getDocFromServer(D('payrollMonthLocks',d.employee+'_'+d.month));if(x.exists())locks.set(d.id,x.data());}catch{ /* unavailable remains explicit */ }}));if(!valid(t)||month.value!==m)return;}
+  const r=approvedPayrollSummary(drafts,locks,t.b,m);summary={t,m,r};summaryContent.append(el('h3','الرواتب المثبتة والمعتمدة - '+m),el('p',r.records.length+' مسير مطابق للاعتماد | '+r.pending+' معلق | '+r.excluded+' مستبعد | '+r.issues.length+' استثناء. '+(r.complete?'لا توجد استثناءات في السجلات المقروءة.':'المجموع جزئي، راجع الاستثناءات.')),el('p','المبالغ من الاقتطاعات المسجلة، لا تمثل نسبة قانونية او مساهمة صاحب العمل او سدادا للجهات. الصرف المسجل هو صافي الراتب فقط.'));
+  for(const [k,v] of Object.entries(r.totals))summaryContent.append(el('p',labelsSummary[k]+': '+(v===null?'غير متاح':format(v))));for(const issue of r.issues)summaryContent.append(el('p',issue));summaryExport.disabled=false;
+ });
+ summaryExport.onclick=()=>{if(!summary||!valid(summary.t)||!allowed()||summary.m!==month.value)return;const {r,m,t}=summary,ks=Object.keys(labelsSummary),v=x=>x===null?'Unavailable':x/1000;
+  const base=[t.b,m,r.complete?'Verified approved records only':'Partial - exceptions'];
+  const rows=[...r.records.map(x=>[...base,'Employee',x.employeeName,x.id,...ks.map(k=>v(x[k])),x.approvedBy,x.paidAt?dayOf(x.paidAt):'']),[...base,'TOTAL','','',...ks.map(k=>v(r.totals[k]))],...r.issues.map(x=>[...base,'Exception',x]),[...base,'Note','Stored employee deductions only; employer contributions, remittance, statutory rates unavailable']];
+  exportXlsx('CATCH-approved-payroll-'+m,'Approved payroll',['Store','Month','Coverage','Section','Employee','Draft ID',...ks.map(k=>labelsSummary[k]),'Reviewer','Payment date'],rows,{moneyColumns:ks.map((_,i)=>i+6)});
+ };
  const last=new Date();last.setUTCDate(1);last.setUTCMonth(last.getUTCMonth()-1);month.value=last.toISOString().slice(0,7);
- function reset(){++rev;staff=[];profile=null;drafts=[];pending=null;$('paySubmit').disabled=true;$('payProfileForm').reset();$('payRunForm').reset();$('payrollList').replaceChildren();$('payProfileStatus').replaceChildren();$('payPreview').replaceChildren();$('payProfileForm').hidden=true;$('payRunForm').hidden=true;$('payExport').disabled=true;staffSelect.replaceChildren();}
+ function reset(){clearSummary();++rev;staff=[];profile=null;drafts=[];pending=null;$('paySubmit').disabled=true;$('payProfileForm').reset();$('payRunForm').reset();$('payrollList').replaceChildren();$('payProfileStatus').replaceChildren();$('payPreview').replaceChildren();$('payProfileForm').hidden=true;$('payRunForm').hidden=true;$('payExport').disabled=true;staffSelect.replaceChildren();}
  function update(){$('payrollTab').hidden=!allowed();$('payrollOwner').hidden=!owner();}
  async function readProfile(){
   const t=ctx(),u=staffSelect.value;profile=null;$('payRunForm').hidden=true;$('payPreview').replaceChildren();$('payProfileForm').hidden=true;
@@ -118,6 +134,7 @@ export function bindPayroll({db,identity,can,run,notify}){
   if(valid(t)){notify('تم تسجيل صرف الراتب الفعلي.');await load();}
  }
  function show(t,m){
+  clearSummary();
   $('payrollList').replaceChildren();for(const d of drafts.sort((a,b)=>a.employeeName.localeCompare(b.employeeName))){
    const card=el('article',''),label=d.paid?'مدفوع':({pending:'بانتظار مراجعة مستقلة',approved:'معتمد غير مدفوع',rejected:'مرفوض',cancelled:'ملغى'})[d.status];
    card.append(el('strong',d.employeeName+' | '+label),el('p','صافي '+format(d.net)+' | '+labels[d.mode]+' | عمولة '+format(d.commission)),el('p','اساسي '+format(d.base)+' | اضافات '+format(d.allowance)+' | اقتطاعات '+format(d.deduction+d.social+d.tax)),el('p',d.mode==='sales'?'البيع '+format(d.sold)+' | المردود '+format(d.returned)+' | نسبة '+d.rateBps/100+'%':d.mode==='repair'?'عدد الصيانات الموثقة '+d.jobs+' | قيمة الواحدة '+format(d.jobRate):'بدون عمولة'),el('p','مرجع المراجعة: '+d.evidence));
@@ -134,7 +151,7 @@ export function bindPayroll({db,identity,can,run,notify}){
    $('payrollList').append(card);
   }if(!drafts.length)$('payrollList').append(el('p','لا توجد مسيرات لهذا الشهر.'));$('payExport').disabled=!drafts.length;
  }
- $('paySyncRepairs').onclick=()=>run(syncRepairs);$('payMode').onchange=mode;staffSelect.onchange=()=>{invalidate();run(readProfile);};month.onchange=()=>{++rev;invalidate();$('payrollList').replaceChildren();$('payExport').disabled=true;run(load);};
+ $('paySyncRepairs').onclick=()=>run(syncRepairs);$('payMode').onchange=mode;staffSelect.onchange=()=>{invalidate();run(readProfile);};month.onchange=()=>{clearSummary();++rev;invalidate();$('payrollList').replaceChildren();$('payExport').disabled=true;run(load);};
  $('payProfileForm').onsubmit=e=>{e.preventDefault();run(async()=>{const t=ctx(),u=staffSelect.value,v=$('payMode').value;check(owner()&&key(u),'اختر الموظف');const rate=v==='sales'?Math.round($('payRate').valueAsNumber*100):0;check(Number.isInteger(rate)&&rate>=0&&rate<=10000&&(!rate||Math.abs($('payRate').valueAsNumber*100-rate)<0.000001),'ادخل نسبة حتى 100% بدقة منزلتين');await setDoc(D('payrollProfiles',u),{branch:t.b,mode:v,base:fils($('payBase').value),rateBps:rate,jobRate:v==='repair'?fils($('payJobRate').value):0,updatedBy:t.uid,updatedAt:serverTimestamp()});if(valid(t)){invalidate();notify('تم حفظ شروط الراتب.');await readProfile();}});};
  $('payRunForm').oninput=invalidate;
  $('payRunForm').onsubmit=e=>{e.preventDefault();run(async()=>{invalidate();const t=ctx(),d=await calculate(t);if(valid(t)){pending={t,d};preview(d);$('paySubmit').disabled=false;}});};
