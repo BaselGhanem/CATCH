@@ -7,6 +7,7 @@ import * as fs from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firesto
 import {validBranch,validReference,kinds,states} from './model.mjs';
 import {appointmentSummary} from './projections.mjs?v=booking1';
 import {SOURCE_QUERIES,PAGE_SIZE,verifyBinding,documentBasis,buildCustomerDocument,inspectCandidates,reconcileDocument} from './document-sync.mjs?v=portalsync1';
+import {maskedJordanMobile,replyChoices,templateText,replyMessage,recordPortalReply} from './contact-workflow.mjs?v=contactreadiness1';
 const app=initializeApp({apiKey:'AIzaSyAkLxyX9UOCk7AwwMdGiZ8ITiR_rKrFfmA',authDomain:'catch-262b5.firebaseapp.com',projectId:'catch-262b5',appId:'1:596446097181:web:d54fac69ddafa0d9273bf4'});
 const auth=getAuth(app),db=fs.getFirestore(app),provider=new GoogleAuthProvider();
 provider.setCustomParameters({prompt:'select_account'});
@@ -19,7 +20,7 @@ const access=c=>doc(c,'portalAccess',c.uid);
 let ctx=null,epoch=0,ownerUid=null,busy=false,verifiedContact=null,inspected=null,inspectedDocument=null,syncPage=null;
 const master=mountInlineMaster({db,field:$('bind').elements.customerRef,kind:'customer',context:()=>ctx&&ownerUid?{uid:ownerUid,branch:ctx.branch,member:{active:true,role:'owner'}}:null,isBusy:()=>busy,onSelect:()=>{$('bind').elements.customerRef.dispatchEvent(new Event('input'));}});
  const current=c=>ctx===c&&auth.currentUser?.uid===ownerUid&&c.epoch===epoch;
-function wipe(){clearSync();ctx=null;master.refresh();epoch++;verifiedContact=null;inspected=null;inspectedDocument=null;$('publish-document').reset();$('document-preview').textContent='';$('workspace').hidden=true;$('requests').replaceChildren();$('bind').reset();$('publish').reset();$('contact').textContent='';$('state').textContent='';$('qr-area').hidden=true;$('qr-code').replaceChildren();}
+function wipe(){clearSync();$('contact-readiness').replaceChildren();$('communication-panel').hidden=true;ctx=null;master.refresh();epoch++;verifiedContact=null;inspected=null;inspectedDocument=null;$('publish-document').reset();$('document-preview').textContent='';$('workspace').hidden=true;$('requests').replaceChildren();$('bind').reset();$('publish').reset();$('contact').textContent='';$('state').textContent='';$('qr-area').hidden=true;$('qr-code').replaceChildren();}
 async function work(c,fn){
  if(busy||!current(c))return;busy=true;
  try{await fn();}catch(e){if(current(c))status(e?.code==='permission-denied'?'الصلاحية غير متاحة. تحقق من الحساب والقواعد والفرع.':e?.message||'تعذر اتمام العملية.');}finally{busy=false;}
@@ -31,7 +32,7 @@ async function contact(c,id){
 }
 async function activeBinding(c){const r=await fs.getDocFromServer(access(c));if(r.data()?.active!==true)throw Error('حساب العميل غير معتمد.');const d=r.data();await contact(c,d.customerRef);return d;}
 async function load(c){
- clearSync();const a=await fs.getDocFromServer(access(c));if(!current(c))return;
+ clearSync();$('communication-panel').hidden=true;$('contact-readiness').replaceChildren();const a=await fs.getDocFromServer(access(c));if(!current(c))return;
  const d=a.data();$('selected').textContent='الفرع: '+c.branch+' / العميل: '+c.uid;
  $('bind').hidden=a.exists();$('active-tools').hidden=d?.active!==true;$('request-panel').hidden=true;$('status-panel').hidden=true;$('documents-panel').hidden=true;$('requests').replaceChildren();
  $('workspace').hidden=false;
@@ -40,7 +41,7 @@ async function load(c){
  if(d.active!==true)return;
  try{await contact(c,d.customerRef);}catch{if(current(c))status('جهة الاتصال غير فعالة. يمكن الغاء صلاحية الحساب.');return;}
  if(!current(c))return;
- $('request-panel').hidden=false;$('status-panel').hidden=false;const verified=!!d.verifiedAt?.toMillis;$('documents-panel').hidden=!verified;
+ $('request-panel').hidden=false;$('status-panel').hidden=false;const verified=!!d.verifiedAt?.toMillis;$('documents-panel').hidden=!verified;$('communication-panel').hidden=!(verified&&validReference(d.verifiedBy));
  const box=$('requests');
  const list=async name=>[...(await fs.getDocsFromServer(fs.query(fs.collection(db,...base(c),'portalUsers',c.uid,name),fs.limit(100)))).docs];
  const [entries,replies,appointments]=await Promise.all([list('inbox'),list('customerMessages'),verified?list('appointments'):Promise.resolve([])]);if(!current(c))return;
@@ -54,15 +55,29 @@ async function load(c){
    }else{const f=el('form'),at=el('input');at.type='datetime-local';at.step='1800';at.required=true;const label=el('label','موعد الفرع (بتوقيت عمان)');label.append(at);f.append(label,el('small','كل موعد 30 دقيقة. تحقق من عدم تعارض الحجوزات القديمة قبل التأكيد.'),el('button','تأكيد الموعد داخل البوابة','primary'));f.onsubmit=e=>{e.preventDefault();work(c,async()=>{await activeBinding(c);const target=projection(c,'appointments',x.id),when=fs.Timestamp.fromDate(new Date(at.value+':00+03:00'));const data=appointmentSummary(x.id,d,when,Date.now(),fs.serverTimestamp());await fs.runTransaction(db,async tx=>{if((await tx.get(target)).exists())throw Error('الموعد مؤكد او ملغى مسبقا، حدث الصفحة.');const lock=doc(c,'appointmentSlots',data.slotId);if((await tx.get(lock)).exists())throw Error('هذه الفترة محجوزة. اختر وقتا اخر.');tx.set(target,data);tx.set(lock,{uid:c.uid,requestId:x.id,scheduledAt:when});});if(current(c)){status('تم تأكيد الموعد داخل البوابة فقط.');await load(c);}});};r.append(f);}
   }
   const reply=by.get(x.id);if(reply){r.append(el('p','رد الفرع: '+reply.message));}
-  else {const f=el('form'),input=el('textarea');input.required=true;input.maxLength=300;input.rows=3;input.placeholder='رد داخل البوابة فقط';f.append(input,el('button','نشر رد للعميل','primary'));
-  f.onsubmit=e=>{e.preventDefault();work(c,async()=>{const message=input.value.trim();if(!message||message.length>300)throw Error('اكتب ردا لا يتجاوز 300 حرف.');await activeBinding(c);const replyRef=projection(c,'customerMessages',x.id);const existing=await fs.getDocFromServer(replyRef);if(!current(c))return;if(existing.exists())throw Error('تم الرد على الطلب مسبقا. حدث القائمة.');
-   try{await fs.setDoc(replyRef,{message,requestId:x.id,at:fs.serverTimestamp()});}catch(err){const check=await fs.getDocFromServer(replyRef);if(check.data()?.message!==message)throw err;}
-   if(current(c)){status('تم نشر الرد داخل البوابة. لم ترسل رسالة خارجية.');await load(c);}
+  else {const f=el('form'),input=el('textarea'),choice=el('select'),counter=el('small','0 / 300'),label=el('label','قالب رد اختياري');input.required=true;input.maxLength=300;input.rows=3;input.placeholder='معاينة وتعديل الرد داخل البوابة فقط';
+  for(const option of replyChoices(d.kind))choice.append(new Option(option.label,option.key));label.append(choice);
+  const count=()=>counter.textContent=input.value.length+' / 300';choice.onchange=()=>{if(!choice.value)return;if(input.value.trim()&&!confirm('استبدال النص الحالي بالقالب المختار؟')){choice.value='';return;}input.value=templateText(choice.value,d.kind);count();};input.oninput=count;
+  f.append(label,input,counter,el('small','راجع النص قبل النشر. لا تضع كلمة مرور او بيانات بطاقة او رمز تحقق.'),el('button','نشر رد داخل بوابة العميل','primary'));
+  f.onsubmit=e=>{e.preventDefault();work(c,async()=>{const message=replyMessage(input.value);const customerRef=await verifiedCustomer(c),requestId=x.id;ensureCurrent(c);
+   const outcome=await fs.runTransaction(db,async tx=>{ensureCurrent(c);const out=await recordPortalReply({requestId,expectedKind:d.kind,customerRef,message,readBinding:async()=>(await tx.get(access(c))).data(),readContact:async id=>(await tx.get(doc(c,'crmContacts',id))).data(),readRequest:async id=>(await tx.get(projection(c,'inbox',id))).data(),readReply:async id=>(await tx.get(projection(c,'customerMessages',id))).data(),write:async(id,data)=>{ensureCurrent(c);tx.set(projection(c,'customerMessages',id),data);},publishedAt:fs.serverTimestamp()});ensureCurrent(c);return out;});
+   if(current(c)){status(outcome==='recorded'?'هذا الرد محفوظ مسبقا.':'تم نشر الرد داخل البوابة. لم ترسل رسالة خارجية.');await load(c);}
   });};r.append(f);}box.append(r);
  }
 }
 $('lookup').onsubmit=e=>{e.preventDefault();if(busy||auth.currentUser?.uid!==ownerUid)return;const f=e.currentTarget,branch=f.elements.branch.value.trim(),uid=f.elements.uid.value.trim();if(!validBranch(branch)||!validReference(uid)){status('تحقق من رمز الفرع ومعرف الحساب.');return;}wipe();const c={branch,uid,epoch};ctx=c;master.refresh();work(c,()=>load(c));};
 $('refresh').onclick=()=>{if(ctx)work(ctx,()=>load(ctx));};
+$('check-contact').onclick=()=>{const c=ctx;if(c)work(c,async()=>{
+ const box=$('contact-readiness');box.replaceChildren(el('p','جاري فحص جهة الاتصال...'));
+ const customerRef=await verifiedCustomer(c),record=await contact(c,customerRef);ensureCurrent(c);
+ const mobile=maskedJordanMobile(record.mobile);box.replaceChildren(el('p',mobile?'رقم الجوال المسجل ضمن الصيغة الاردنية: '+mobile+' (لا يثبت الملكية او توفر واتساب).':'رقم الجوال المسجل خارج الصيغة الاردنية المدعومة. راجع جهة الاتصال بدون تعديل تلقائي.'));
+ // Consent is deliberately customer-only under the existing rules.
+ try{const result=await fs.getDocFromServer(projection(c,'communication','consent'));ensureCurrent(c);
+  const d=result.data();box.append(el('p',d?.whatsapp===true&&d.updatedAt?.toMillis?'يوجد تفضيل واتساب محفوظ؛ الارسال الخارجي غير مفعل في هذا الاصدار.':'لا توجد موافقة واتساب قابلة للاعتماد من السجل المقروء.'));
+ }catch(e){ensureCurrent(c);box.append(el('p',e?.code==='permission-denied'?'صلاحيات المالك الحالية لا تتيح قراءة موافقة واتساب الخاصة بالعميل. لا يمكن اعتمادها.':'تعذر التحقق من موافقة التواصل. لا تفترض الموافقة.'));}
+ box.append(el('p','البديل: اختر قالب رد داخل البوابة في طلب وارد، واطلب من العميل اختيار تفضيلاته اذا رغِب. لا يتم فتح WhatsApp او مشاركة الرقم خارج النظام.'));
+});};
+
 $('verify').onclick=()=>{const c=ctx;if(c)work(c,async()=>{verifiedContact=null;$('bind').elements.verified.checked=false;const id=$('bind').elements.customerRef.value.trim(),d=await contact(c,id);if(!current(c))return;verifiedContact=id;$('contact').textContent='الاسم: '+d.displayName+' | الهاتف: '+d.mobile;status('تحقق من التطابق قبل اعتماد الحساب.');});};
 $('bind').elements.customerRef.oninput=()=>{verifiedContact=null;$('contact').textContent='';$('bind').elements.verified.checked=false;};
 $('bind').onsubmit=e=>{e.preventDefault();const c=ctx,f=e.currentTarget;if(c)work(c,async()=>{const customerRef=f.elements.customerRef.value.trim();if(!verifiedContact||verifiedContact!==customerRef||!f.elements.verified.checked)throw Error('اعرض جهة الاتصال واكد التحقق من الهوية اولا.');await contact(c,customerRef);const old=await fs.getDocFromServer(access(c));if(!current(c))return;if(old.exists())throw Error('هذا المعرف مرتبط بالفعل ولا يمكن تبديل العميل.');
